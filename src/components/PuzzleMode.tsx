@@ -28,6 +28,7 @@ import type {
 
 interface PuzzleModeProps {
   puzzles: PuzzleItem[];
+  isDeepTier?: boolean;
   initialPuzzleId?: string | null;
   onInspectGame: (gameId: string, ply: number) => void;
 }
@@ -37,6 +38,7 @@ type PuzzleStatus = "idle" | "progress" | "wrong" | "solved" | "revealed";
 
 export function PuzzleMode({
   puzzles,
+  isDeepTier = false,
   initialPuzzleId,
   onInspectGame,
 }: PuzzleModeProps) {
@@ -330,8 +332,8 @@ export function PuzzleMode({
             const evalAfterAttempt = await getCheckerPool().evaluatePosition(
               nextFen,
               {
-                depth: 13,
-                movetime: 480,
+                depth: isDeepTier ? 15 : 13,
+                movetime: isDeepTier ? 700 : 480,
                 multiPv: 1,
               }
             );
@@ -402,6 +404,7 @@ export function PuzzleMode({
       boardFen,
       checkingEngine,
       fetchMoveExplanation,
+      isDeepTier,
       playCorrect,
       playMoveFromFlags,
       playWrong,
@@ -811,7 +814,7 @@ export function PuzzleMode({
               {activePuzzle.timeControlLabel}
               {activePuzzle.solutionLineUci.length >= 3 && (
                 <span className="ml-1.5 rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[10px] text-violet-200">
-                  2-move tactic
+                  {Math.ceil(activePuzzle.solutionLineUci.length / 2)}-move tactic
                 </span>
               )}
             </p>
@@ -920,7 +923,7 @@ export function PuzzleMode({
                   Stockfish Top Lines
                 </p>
                 <div className="mt-2 space-y-1.5">
-                  {activePuzzle.topLines.slice(0, 2).map((line, i) => {
+                  {activePuzzle.topLines.slice(0, isDeepTier ? 3 : 2).map((line, i) => {
                     const lineSan = pvUciToSan(
                       activePuzzle.fen,
                       line.pvUci,

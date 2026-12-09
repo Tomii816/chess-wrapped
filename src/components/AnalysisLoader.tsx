@@ -18,6 +18,7 @@ interface AnalysisLoaderProps {
   username: string;
   profile: ChessProfile | null;
   progress: AnalysisProgress;
+  isDeepTier?: boolean;
   onFinishEarly: () => void;
   onCancel: () => void;
 }
@@ -47,6 +48,7 @@ export function AnalysisLoader({
   username,
   profile,
   progress,
+  isDeepTier = false,
   onFinishEarly,
   onCancel,
 }: AnalysisLoaderProps) {
@@ -63,9 +65,10 @@ export function AnalysisLoader({
     return () => clearInterval(interval);
   }, [progress.stage, phrases.length]);
 
+  const minEarlyGames = isDeepTier ? 12 : 5;
   const canFinishEarly =
     progress.stage === "scanning" &&
-    progress.completedGames >= 5 &&
+    progress.completedGames >= minEarlyGames &&
     progress.completedGames < progress.totalGames;
 
   const ratingPills = profile
@@ -134,6 +137,15 @@ export function AnalysisLoader({
                       {label} <strong className="text-white">{val}</strong>
                     </span>
                   ))}
+                </div>
+              )}
+
+              {isDeepTier && (
+                <div className="mt-2 flex justify-center">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-3 py-0.5 font-mono text-[11px] font-semibold text-cyan-200">
+                    <Sparkles className="h-3 w-3" />
+                    Extended 7-Day Deep Scan ({progress.totalGames} games)
+                  </span>
                 </div>
               )}
             </div>

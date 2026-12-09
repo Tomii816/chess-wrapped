@@ -31,7 +31,8 @@ function stripMarkdownFences(raw: string): string {
 function validateReportShape(
   obj: unknown,
   provider: "gemini" | "openai",
-  fallbackAccent: PersonaAccent
+  fallbackAccent: PersonaAccent,
+  expectedCount = 3
 ): CoachingReport | null {
   if (!obj || typeof obj !== "object") return null;
   const r = obj as Record<string, unknown>;
@@ -48,9 +49,9 @@ function validateReportShape(
   }
 
   const parseCards = (arr: unknown, key1: string, key2: string, key3: string) => {
-    if (!Array.isArray(arr) || arr.length < 3) return null;
+    if (!Array.isArray(arr) || arr.length < expectedCount) return null;
     const out = [];
-    for (const item of arr.slice(0, 3)) {
+    for (const item of arr.slice(0, expectedCount)) {
       if (!item || typeof item !== "object") return null;
       const rec = item as Record<string, unknown>;
       if (
@@ -99,6 +100,11 @@ function validateReportShape(
       ? (r.personaAccent as PersonaAccent)
       : fallbackAccent;
 
+  const deepVerdict =
+    typeof r.deepVerdict === "string" && r.deepVerdict.trim()
+      ? r.deepVerdict.trim()
+      : undefined;
+
   return {
     provider,
     personaTitle: r.personaTitle.trim(),
@@ -108,6 +114,7 @@ function validateReportShape(
     leaks,
     gameplan,
     coachNote: r.coachNote.trim(),
+    ...(deepVerdict ? { deepVerdict } : {}),
   };
 }
 
@@ -236,7 +243,30 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const deepTier = Boolean(
+      body.deepTier || (stats.isDeepTier && stats.deepInsights)
+    );
+    const expectedCount = deepTier ? 5 : 3;
     const fallback = generateHeuristicReport({ username, profile, stats });
+
+    const deepSummaryBlock =
+      deepTier && stats.deepInsights
+        ? {
+            windowLabel: stats.deepInsights.windowLabel,
+            whiteColorStats: stats.deepInsights.whiteColorStats,
+            blackColorStats: stats.deepInsights.blackColorStats,
+            topWhiteOpenings: stats.deepInsights.whiteOpenings.slice(0, 3),
+            topBlackOpenings: stats.deepInsights.blackOpenings.slice(0, 3),
+            winStreakBest: stats.deepInsights.winStreakBest,
+            lossStreakWorst: stats.deepInsights.lossStreakWorst,
+            tiltIndicator: stats.deepInsights.tiltIndicator,
+            conversionRate: stats.deepInsights.conversionRate,
+            survivalRate: stats.deepInsights.survivalRate,
+            terminationBreakdown: stats.deepInsights.terminationBreakdown,
+            timeOfDayPerformance: stats.deepInsights.timeOfDayPerformance,
+            topRivals: stats.deepInsights.topRivals.slice(0, 3),
+          }
+        : undefined;
 
     const prompt = `Generate a punchy, Spotify-Wrapped style personalized chess playstyle card JSON for Chess.com player "${username}".
 Use ONLY the factual metrics below (do not invent openings, scores, or opponents):
@@ -261,6 +291,7 @@ ${JSON.stringify({
   bestWinSummary: stats.bestWinSummary,
   biggestBlunderSummary: stats.biggestBlunderSummary,
   suggestedPersona: stats.baselinePersona.title,
+  ...(deepSummaryBlock ? { deepInsights: deepSummaryBlock } : {}),
 })}
 
 Return strictly valid JSON with this exact shape:
@@ -277,16 +308,21 @@ Return strictly valid JSON with this exact shape:
   "gameplan": [
     { "focus": "3-5 words", "drill": "Concrete training habit", "timeframe": "e.g. 10 mins daily" }
   ],
-  "coachNote": "2 warm conversational sentences addressing the player directly."
+  "coachNote": "2 warm conversational sentences addressing the player directly."${
+    deepTier
+      ? ',\n  "deepVerdict": "2-3 sentence executive scouting brief citing White vs Black split, conversion/survival, tilt verdict, and top rival if present."'
+      : ""
+  }
 }
-Ensure strengths, leaks, and gameplan each contain EXACTLY 3 items.`;
+Ensure strengths, leaks, and gameplan each contain EXACTLY ${expectedCount} items.`;
 
     const modelRes = await callModelJson(prompt);
     if (modelRes) {
       const parsed = validateReportShape(
         modelRes.json,
         modelRes.provider,
-        stats.baselinePersona.accent
+        stats.baselinePersona.accent,
+        expectedCount
       );
       if (parsed) {
         return NextResponse.json(parsed);

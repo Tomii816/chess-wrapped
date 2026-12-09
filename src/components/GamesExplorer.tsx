@@ -12,6 +12,7 @@ import {
   Gamepad2,
   Pause,
   Play,
+  Search,
   Sparkles,
 } from "lucide-react";
 import { EvalBar } from "@/components/EvalBar";
@@ -27,6 +28,7 @@ import type {
 interface GamesExplorerProps {
   games: AnalyzedGame[];
   puzzles: PuzzleItem[];
+  isDeepTier?: boolean;
   initialGameId?: string | null;
   initialPly?: number | null;
   onJumpToPuzzle: (puzzleId: string) => void;
@@ -246,6 +248,7 @@ function EvalSparkline({
 export function GamesExplorer({
   games,
   puzzles,
+  isDeepTier = false,
   initialGameId,
   initialPly,
   onJumpToPuzzle,
@@ -253,6 +256,7 @@ export function GamesExplorer({
   const { playMoveFromFlags, playSelect } = useSound();
 
   const [tab, setTab] = useState<ExplorerTab>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [selectedGameId, setSelectedGameId] = useState<string>(
     initialGameId && games.some((g) => g.id === initialGameId)
       ? initialGameId
@@ -275,21 +279,32 @@ export function GamesExplorer({
   }, [games, initialGameId, initialPly]);
 
   const filteredGames = useMemo(() => {
+    let base: AnalyzedGame[];
     if (tab === "best_wins") {
-      return [...games]
+      base = [...games]
         .filter((g) => g.result === "win" || g.buckets.includes("best_win"))
         .sort((a, b) => b.userAccuracy - a.userAccuracy);
-    }
-    if (tab === "recent") {
-      return [...games].sort((a, b) => b.endTime - a.endTime);
-    }
-    if (tab === "mistakes") {
-      return [...games]
+    } else if (tab === "recent") {
+      base = [...games].sort((a, b) => b.endTime - a.endTime);
+    } else if (tab === "mistakes") {
+      base = [...games]
         .filter((g) => g.result === "loss" || g.buckets.includes("collapse"))
         .sort((a, b) => b.worstWinDrop - a.worstWinDrop);
+    } else {
+      base = isDeepTier || games.length > 20
+        ? [...games].sort((a, b) => b.endTime - a.endTime)
+        : games;
     }
-    return games;
-  }, [games, tab]);
+
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (g) =>
+        g.opponent.username.toLowerCase().includes(q) ||
+        g.openingFamily.toLowerCase().includes(q) ||
+        g.openingName.toLowerCase().includes(q)
+    );
+  }, [games, isDeepTier, searchQuery, tab]);
 
   const activeGame = useMemo(() => {
     return (
@@ -476,6 +491,19 @@ export function GamesExplorer({
         {/* Left Column: Game Roster */}
         <div className="lg:col-span-4">
           <div className="glass-panel flex max-h-[620px] flex-col rounded-3xl p-3">
+            {(isDeepTier || games.length > 20) && (
+              <div className="relative mb-2.5">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter opponent or opening..."
+                  aria-label="Filter games by opponent or opening"
+                  className="w-full rounded-xl border border-white/12 bg-[#080b16]/80 py-2 pl-8 pr-3 text-xs text-white placeholder-slate-400 outline-none focus:border-cyan-400/50"
+                />
+              </div>
+            )}
             <div className="flex-1 space-y-2 overflow-y-auto pr-1">
               {filteredGames.map((g) => {
                 const isSelected = g.id === activeGame.id;

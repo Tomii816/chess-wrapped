@@ -127,17 +127,175 @@ export function generateHeuristicReport(params: {
     timeframe: "This week",
   });
 
+  const deep = stats.isDeepTier ? stats.deepInsights : undefined;
+  let deepVerdict: string | undefined;
+
+  if (deep) {
+    // Strength 4: Best color or highest-scoring repertoire weapon
+    const strongerColor =
+      deep.whiteColorStats.winRate >= deep.blackColorStats.winRate
+        ? {
+            label: "White",
+            stat: deep.whiteColorStats,
+            topOp: deep.whiteOpenings[0],
+          }
+        : {
+            label: "Black",
+            stat: deep.blackColorStats,
+            topOp: deep.blackOpenings[0],
+          };
+
+    strengths.push({
+      title: `${strongerColor.label} Repertoire Edge`,
+      detail: strongerColor.topOp
+        ? `As ${strongerColor.label}, you score ${strongerColor.stat.winRate}% (${strongerColor.stat.accuracy.toFixed(1)}% avg accuracy), anchored by ${strongerColor.topOp.name} (${strongerColor.topOp.winRate}% in ${strongerColor.topOp.games}g).`
+        : `As ${strongerColor.label}, you score ${strongerColor.stat.winRate}% across ${strongerColor.stat.games} games at ${strongerColor.stat.accuracy.toFixed(1)}% accuracy.`,
+      metric: `${strongerColor.stat.winRate}% ${strongerColor.label}`,
+    });
+
+    // Strength 5: Conversion / Survival / Win Streak / Peak Hour
+    const activeHours = deep.timeOfDayPerformance.filter((t) => t.games >= 2);
+    const bestHour = [...activeHours].sort((a, b) => b.winRate - a.winRate)[0];
+
+    if (deep.conversionRate !== null && deep.conversionRate >= 72) {
+      strengths.push({
+        title: "Clinical Advantage Conversion",
+        detail: `Once you build a decisive edge across the ${stats.scannedCount}-game scan, you convert ${deep.conversionRate}% of winning positions cleanly${deep.winStreakBest >= 3 ? `—peaking with a ${deep.winStreakBest}-game win streak` : ""}.`,
+        metric: `${deep.conversionRate}% converted`,
+      });
+    } else if (deep.survivalRate !== null && deep.survivalRate >= 25) {
+      strengths.push({
+        title: "Gritty Defensive Survival",
+        detail: `Even after dipping into losing territory, you escape with a win or draw ${deep.survivalRate}% of the time, forcing opponents to prove every point.`,
+        metric: `${deep.survivalRate}% saves`,
+      });
+    } else if (bestHour) {
+      strengths.push({
+        title: `${bestHour.bucket} Peak Focus`,
+        detail: `Your sharpest window is ${bestHour.bucket.toLowerCase()}, scoring ${bestHour.winRate}% at ${bestHour.accuracy.toFixed(1)}% accuracy across ${bestHour.games} games${deep.winStreakBest >= 3 ? ` (best streak: ${deep.winStreakBest}W)` : ""}.`,
+        metric: `${bestHour.winRate}% score`,
+      });
+    } else {
+      strengths.push({
+        title: "Session Streak Momentum",
+        detail: `Your best run hit ${deep.winStreakBest} consecutive wins across ${stats.scannedCount} extended games, showing strong winning momentum when locked in.`,
+        metric: `${deep.winStreakBest}-game streak`,
+      });
+    }
+
+    // Leak 4: Weakest recurring opening (>= 2 games)
+    const allOpenings = [
+      ...deep.whiteOpenings.map((o) => ({ ...o, color: "White" })),
+      ...deep.blackOpenings.map((o) => ({ ...o, color: "Black" })),
+    ].filter((o) => o.games >= 2);
+
+    const leakOpening = [...allOpenings].sort((a, b) => {
+      if (a.winRate !== b.winRate) return a.winRate - b.winRate;
+      return a.avgAccuracy - b.avgAccuracy;
+    })[0];
+
+    if (leakOpening) {
+      leaks.push({
+        title: `${leakOpening.name} Drain`,
+        detail: `With ${leakOpening.color}, ${leakOpening.name} scores just ${leakOpening.winRate}% across ${leakOpening.games} games (${leakOpening.avgAccuracy.toFixed(1)}% accuracy)—your clearest opening EV leak.`,
+        metric: `${leakOpening.winRate}% (${leakOpening.games}g)`,
+      });
+    } else {
+      const weakerColor =
+        deep.whiteColorStats.winRate < deep.blackColorStats.winRate
+          ? { label: "White", stat: deep.whiteColorStats }
+          : { label: "Black", stat: deep.blackColorStats };
+      leaks.push({
+        title: `${weakerColor.label} Score Gap`,
+        detail: `Your ${weakerColor.label} games trail at ${weakerColor.stat.winRate}% (${weakerColor.stat.accuracy.toFixed(1)}% accuracy) compared to your stronger color.`,
+        metric: `${weakerColor.stat.winRate}% ${weakerColor.label}`,
+      });
+    }
+
+    // Leak 5: Tilt or Termination pattern
+    const tilt = deep.tiltIndicator;
+    const totalLosses = stats.scannedRecord.loss;
+    const timeoutShare =
+      totalLosses > 0
+        ? Math.round((deep.terminationBreakdown.lossesByTimeout / totalLosses) * 100)
+        : 0;
+
+    if (
+      tilt.afterLossWinRate !== null &&
+      tilt.afterWinWinRate !== null &&
+      tilt.afterLossWinRate < tilt.afterWinWinRate - 6
+    ) {
+      leaks.push({
+        title: "Post-Loss Rematch Tilt",
+        detail: `In back-to-back games, win rate drops from ${tilt.afterWinWinRate}% after wins to ${tilt.afterLossWinRate}% after losses (${tilt.verdict.toLowerCase()}).`,
+        metric: `${tilt.afterLossWinRate}% post-loss`,
+      });
+    } else if (timeoutShare >= 30 && deep.terminationBreakdown.lossesByTimeout >= 3) {
+      leaks.push({
+        title: "Flagging & Time-Burn Losses",
+        detail: `${deep.terminationBreakdown.lossesByTimeout} of your ${totalLosses} losses (${timeoutShare}%) ended on time—spending too long on early middlegame decisions.`,
+        metric: `${deep.terminationBreakdown.lossesByTimeout} timeouts`,
+      });
+    } else {
+      leaks.push({
+        title: "Checkmate & Tactical Finales",
+        detail: `${deep.terminationBreakdown.lossesByCheckmate} losses ended in direct checkmate (worst streak: ${deep.lossStreakWorst}L)—tightening king safety in sharp lines pays off fast.`,
+        metric: `${deep.terminationBreakdown.lossesByCheckmate} mate losses`,
+      });
+    }
+
+    // Gameplan 4 & 5
+    gameplan.push({
+      focus: leakOpening
+        ? `Plug ${leakOpening.name} (${leakOpening.color})`
+        : "Balance Color Preparation",
+      drill: leakOpening
+        ? `Filter the Explorer for "${leakOpening.name}" and review where your ${leakOpening.avgAccuracy.toFixed(0)}% accuracy drops out of the opening.`
+        : "Pick one solid sideline against your most troublesome reply and drill the first 8 moves.",
+      timeframe: "2× 15m / week",
+    });
+
+    gameplan.push({
+      focus:
+        tilt.afterLossWinRate !== null &&
+        tilt.afterWinWinRate !== null &&
+        tilt.afterLossWinRate < tilt.afterWinWinRate - 6
+          ? "2-Loss Session Stop-Loss"
+          : "Convert Winning Endgames",
+      drill:
+        tilt.afterLossWinRate !== null &&
+        tilt.afterWinWinRate !== null &&
+        tilt.afterLossWinRate < tilt.afterWinWinRate - 6
+          ? `After two consecutive losses, pause for 3 minutes or switch to Replay Moments before queuing again (${tilt.verdict}).`
+          : `When +3.0 or higher (${deep.conversionRate ?? "high"}% conversion), trade queens aggressively into clean winning endgames.`,
+      timeframe: "Session rule",
+    });
+
+    const rivalText = deep.topRivals[0]
+      ? ` Recurring rival ${deep.topRivals[0].username} (${deep.topRivals[0].win}-${deep.topRivals[0].draw}-${deep.topRivals[0].loss} over ${deep.topRivals[0].games}g) headlines your matchup log.`
+      : "";
+    const convText =
+      deep.conversionRate !== null
+        ? ` Advantage conversion sits at ${deep.conversionRate}% and defensive survival at ${deep.survivalRate ?? 0}%.`
+        : "";
+
+    deepVerdict = `Across ${deep.windowLabel}, ${username} averaged ${stats.overallAccuracy.toFixed(1)}% accuracy (${deep.whiteColorStats.winRate}% as White vs ${deep.blackColorStats.winRate}% as Black, avg ${deep.avgGameLength} moves/game).${convText} Momentum profile: ${tilt.verdict}.${rivalText}`;
+  }
+
   const coachNote = `${username}, you play at a ${stats.overallAccuracy.toFixed(1)}% baseline in ${stats.signatureTimeControl.label} with an aggression score of ${stats.aggressionIndex}/99. Clean up those critical turning points in Replay Mode and your rating ceiling jumps immediately.`;
+
+  const targetCount = deep ? 5 : 3;
 
   return {
     provider: "heuristic",
     personaTitle: persona.title,
     personaTagline: persona.tagline,
     personaAccent: persona.accent,
-    strengths: strengths.slice(0, 3),
-    leaks: leaks.slice(0, 3),
-    gameplan: gameplan.slice(0, 3),
+    strengths: strengths.slice(0, targetCount),
+    leaks: leaks.slice(0, targetCount),
+    gameplan: gameplan.slice(0, targetCount),
     coachNote,
+    ...(deepVerdict ? { deepVerdict } : {}),
   };
 }
 

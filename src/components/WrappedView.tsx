@@ -15,6 +15,7 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
+import { DeepInsightsPanel } from "@/components/DeepInsightsPanel";
 import {
   ExportWrappedPoster,
   ShareableCard,
@@ -187,9 +188,18 @@ export function WrappedView({
           {/* Coach Header Banner */}
           <div className="glass-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center sm:p-6">
             <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-medium text-violet-200">
-                <Sparkles className="h-3 w-3" /> {providerLabel}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-medium text-violet-200">
+                  <Sparkles className="h-3 w-3" /> {providerLabel}
+                </span>
+                {stats.deepInsights && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-cyan-200">
+                    Extended Deep Scan · Multi-PV{" "}
+                    {stats.deepInsights.multiPvCount} · Depth{" "}
+                    {stats.deepInsights.pass2Depth}
+                  </span>
+                )}
+              </div>
               <p className="mt-2 text-sm leading-relaxed text-slate-200">
                 {report.coachNote}
               </p>
@@ -328,6 +338,11 @@ export function WrappedView({
           </div>
         </motion.div>
       </div>
+
+      {/* Exclusive Extended Deep Analytics Panel (rendered only when deepInsights exist) */}
+      {stats.deepInsights && (
+        <DeepInsightsPanel stats={stats} report={report} />
+      )}
 
       {/* Off-screen flat poster strictly for clean html-to-image PNG export */}
       <div

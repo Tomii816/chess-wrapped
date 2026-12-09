@@ -50,6 +50,7 @@ export function ChessWrappedApp() {
   const [error, setError] = useState<string | null>(null);
 
   const [loadingProfile, setLoadingProfile] = useState<ChessProfile | null>(null);
+  const [isDeepTier, setIsDeepTier] = useState(false);
   const [progress, setProgress] = useState<AnalysisProgress>(INITIAL_PROGRESS);
 
   const [results, setResults] = useState<ResultsState | null>(null);
@@ -89,6 +90,7 @@ export function ChessWrappedApp() {
     finishEarlyRef.current = false;
     setError(null);
     setLoadingProfile(null);
+    setIsDeepTier(false);
     setResults(null);
     setDeepLinkPuzzleId(null);
     setDeepLinkExplorer(null);
@@ -114,7 +116,11 @@ export function ChessWrappedApp() {
         );
       }
 
+      const deepTier = Boolean(data.isDeepTier);
+      const weekGamesCount = data.weekGamesCount ?? 0;
+
       setLoadingProfile(data.profile);
+      setIsDeepTier(deepTier);
       setProgress({
         stage: "scanning",
         completedGames: 0,
@@ -126,7 +132,15 @@ export function ChessWrappedApp() {
         blundersFound: 0,
       });
 
-      const pool = new StockfishPool();
+      const poolSize = deepTier
+        ? typeof navigator !== "undefined"
+          ? Math.min(
+              6,
+              Math.max(2, Math.floor((navigator.hardwareConcurrency || 4) * 0.75))
+            )
+          : 4
+        : undefined;
+      const pool = new StockfishPool(poolSize);
       poolRef.current = pool;
 
       const { analyzedGames, stats, puzzles } = await analyzeGamesPipeline({
@@ -138,6 +152,8 @@ export function ChessWrappedApp() {
         signal: controller.signal,
         onProgress: (p) => setProgress(p),
         shouldFinishEarly: () => finishEarlyRef.current,
+        deepTier,
+        weekGamesCount,
       });
 
       // Clean up analysis worker pool before moving to coaching
@@ -163,6 +179,7 @@ export function ChessWrappedApp() {
             username: data.profile.username,
             profile: data.profile,
             stats,
+            deepTier,
           }),
         });
         if (coachRes.ok) {
@@ -214,12 +231,14 @@ export function ChessWrappedApp() {
 
   const handleCancel = () => {
     cleanupWorkers();
+    setIsDeepTier(false);
     setPhase("landing");
   };
 
   const handleNewSearch = () => {
     cleanupWorkers();
     setResults(null);
+    setIsDeepTier(false);
     setPhase("landing");
   };
 
@@ -268,6 +287,7 @@ export function ChessWrappedApp() {
                 username={username}
                 profile={loadingProfile}
                 progress={progress}
+                isDeepTier={isDeepTier}
                 onFinishEarly={() => {
                   finishEarlyRef.current = true;
                 }}
@@ -299,6 +319,7 @@ export function ChessWrappedApp() {
               {activeTab === "puzzles" && (
                 <PuzzleMode
                   puzzles={results.puzzles}
+                  isDeepTier={Boolean(results.stats.isDeepTier)}
                   initialPuzzleId={deepLinkPuzzleId}
                   onInspectGame={(gameId, ply) => {
                     setDeepLinkExplorer({ gameId, ply });
@@ -311,6 +332,7 @@ export function ChessWrappedApp() {
                 <GamesExplorer
                   games={results.analyzedGames}
                   puzzles={results.puzzles}
+                  isDeepTier={Boolean(results.stats.isDeepTier)}
                   initialGameId={deepLinkExplorer?.gameId}
                   initialPly={deepLinkExplorer?.ply}
                   onJumpToPuzzle={(puzzleId) => {

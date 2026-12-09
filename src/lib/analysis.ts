@@ -9,8 +9,10 @@ import type {
   AnalyzedPly,
   ArchiveSummary,
   ChessProfile,
+  DeepPlayerInsights,
   EvalResult,
   MoveClassification,
+  OpeningBreakdownRow,
   PersonaAccent,
   PuzzleItem,
   RawCuratedGame,
@@ -705,12 +707,16 @@ function computeWrappedStats(
   };
 }
 
-function buildSolutionLine(fen: string, pvUci: string[]): string[] {
+function buildSolutionLine(
+  fen: string,
+  pvUci: string[],
+  maxPlies = 3
+): string[] {
   if (!pvUci.length) return [];
   const line: string[] = [];
   try {
     const chess = new Chess(fen);
-    for (const uci of pvUci.slice(0, 3)) {
+    for (const uci of pvUci.slice(0, maxPlies)) {
       const move = chess.move({
         from: uci.slice(0, 2),
         to: uci.slice(2, 4),
@@ -723,12 +729,16 @@ function buildSolutionLine(fen: string, pvUci: string[]): string[] {
   } catch {
     return pvUci.slice(0, 1);
   }
-  // Keep either 1-ply (if 2nd/3rd incomplete) or 3-ply (User -> Opp -> User)
+  // Keep odd number of plies so user plays the finishing blow (5, 3, or 1)
+  if (maxPlies >= 5 && line.length >= 5) return line.slice(0, 5);
   if (line.length >= 3) return line.slice(0, 3);
   return line.slice(0, 1);
 }
 
-function extractPuzzles(games: AnalyzedGame[]): PuzzleItem[] {
+function extractPuzzles(
+  games: AnalyzedGame[],
+  deepTier = false
+): PuzzleItem[] {
   interface Candidate {
     game: AnalyzedGame;
     ply: AnalyzedPly;
@@ -807,6 +817,10 @@ function extractPuzzles(games: AnalyzedGame[]): PuzzleItem[] {
   const selected: PuzzleItem[] = [];
   const seenFens = new Set<string>();
   const gameUseCount = new Map<string, number>();
+  const maxBrilliance = deepTier ? 7 : 4;
+  const maxTotal = deepTier ? 16 : 8;
+  const minTarget = deepTier ? 12 : 6;
+  const maxLinePlies = deepTier ? 5 : 3;
 
   const pushCandidate = (c: Candidate, allowRepeatGame = false) => {
     if (seenFens.has(c.ply.fenBefore)) return;
@@ -819,7 +833,8 @@ function extractPuzzles(games: AnalyzedGame[]): PuzzleItem[] {
     const pv = c.ply.evalBefore.lines[0]?.pvUci ?? [bestUci];
     const solutionLineUci = buildSolutionLine(
       c.ply.fenBefore,
-      pv[0] === bestUci ? pv : [bestUci]
+      pv[0] === bestUci ? pv : [bestUci],
+      maxLinePlies
     );
     if (solutionLineUci.length === 0) return;
 
@@ -861,22 +876,379 @@ function extractPuzzles(games: AnalyzedGame[]): PuzzleItem[] {
   };
 
   for (const c of brillianceCandidates) {
-    if (selected.length >= 4) break;
+    if (selected.length >= maxBrilliance) break;
     pushCandidate(c, false);
   }
   for (const c of rewriteCandidates) {
-    if (selected.length >= 8) break;
+    if (selected.length >= maxTotal) break;
     pushCandidate(c, false);
   }
-  // Top up to at least 6 (up to 8) allowing a second puzzle from a game if needed
-  if (selected.length < 6) {
+  // Top up if under minimum target allowing a second puzzle from a game
+  if (selected.length < minTarget) {
     for (const c of [...brillianceCandidates, ...rewriteCandidates]) {
-      if (selected.length >= 8) break;
+      if (selected.length >= maxTotal) break;
       pushCandidate(c, true);
     }
   }
 
   return selected;
+}
+
+function buildOpeningBreakdown(
+  games: AnalyzedGame[],
+  color: "white" | "black"
+): OpeningBreakdownRow[] {
+  const map = new Map<
+    string,
+    { games: number; win: number; draw: number; loss: number; accSum: number }
+  >();
+  for (const g of games) {
+    if (g.userColor !== color) continue;
+    const key = g.openingFamily || g.openingName || "Opening";
+    const prev = map.get(key) ?? {
+      games: 0,
+      win: 0,
+      draw: 0,
+      loss: 0,
+      accSum: 0,
+    };
+    prev.games += 1;
+    if (g.result === "win") prev.win += 1;
+    else if (g.result === "draw") prev.draw += 1;
+    else prev.loss += 1;
+    prev.accSum += g.userAccuracy;
+    map.set(key, prev);
+  }
+
+  return Array.from(map.entries())
+    .map(([name, s]) => ({
+      name,
+      games: s.games,
+      win: s.win,
+      draw: s.draw,
+      loss: s.loss,
+      winRate: Math.round(((s.win + s.draw * 0.5) / s.games) * 100),
+      avgAccuracy: Math.round((s.accSum / s.games) * 10) / 10,
+    }))
+    .sort((a, b) => {
+      if (b.games !== a.games) return b.games - a.games;
+      return b.winRate - a.winRate;
+    })
+    .slice(0, 5);
+}
+
+function computeColorStats(
+  games: AnalyzedGame[],
+  color: "white" | "black"
+): { games: number; winRate: number; accuracy: number } {
+  const subset = games.filter((g) => g.userColor === color);
+  if (subset.length === 0) return { games: 0, winRate: 0, accuracy: 0 };
+  let score = 0;
+  let acc = 0;
+  for (const g of subset) {
+    score += g.result === "win" ? 1 : g.result === "draw" ? 0.5 : 0;
+    acc += g.userAccuracy;
+  }
+  return {
+    games: subset.length,
+    winRate: Math.round((score / subset.length) * 100),
+    accuracy: Math.round((acc / subset.length) * 10) / 10,
+  };
+}
+
+function computeDeepInsights(
+  games: AnalyzedGame[],
+  weekGamesCount: number,
+  pass2Depth: number,
+  multiPvCount: number
+): DeepPlayerInsights {
+  const sorted = [...games].sort((a, b) => a.endTime - b.endTime);
+
+  const whiteColorStats = computeColorStats(sorted, "white");
+  const blackColorStats = computeColorStats(sorted, "black");
+  const whiteOpenings = buildOpeningBreakdown(sorted, "white");
+  const blackOpenings = buildOpeningBreakdown(sorted, "black");
+
+  // Streaks & Tilt across consecutive same-session games (<= 2h gap)
+  let winStreakBest = 0;
+  let lossStreakWorst = 0;
+  let curWinStreak = 0;
+  let curLossStreak = 0;
+
+  let afterWinCount = 0;
+  let afterWinScore = 0;
+  let afterWinAcc = 0;
+
+  let afterLossCount = 0;
+  let afterLossScore = 0;
+  let afterLossAcc = 0;
+
+  for (let i = 0; i < sorted.length; i++) {
+    const g = sorted[i];
+    if (g.result === "win") {
+      curWinStreak += 1;
+      curLossStreak = 0;
+      if (curWinStreak > winStreakBest) winStreakBest = curWinStreak;
+    } else if (g.result === "loss") {
+      curLossStreak += 1;
+      curWinStreak = 0;
+      if (curLossStreak > lossStreakWorst) lossStreakWorst = curLossStreak;
+    } else {
+      curWinStreak = 0;
+      curLossStreak = 0;
+    }
+
+    if (i > 0) {
+      const prev = sorted[i - 1];
+      if (g.endTime - prev.endTime <= 7200) {
+        const gScore = g.result === "win" ? 1 : g.result === "draw" ? 0.5 : 0;
+        if (prev.result === "win") {
+          afterWinCount += 1;
+          afterWinScore += gScore;
+          afterWinAcc += g.userAccuracy;
+        } else if (prev.result === "loss") {
+          afterLossCount += 1;
+          afterLossScore += gScore;
+          afterLossAcc += g.userAccuracy;
+        }
+      }
+    }
+  }
+
+  const afterWinWinRate =
+    afterWinCount > 0 ? Math.round((afterWinScore / afterWinCount) * 100) : null;
+  const afterLossWinRate =
+    afterLossCount > 0
+      ? Math.round((afterLossScore / afterLossCount) * 100)
+      : null;
+  const afterWinAccuracy =
+    afterWinCount > 0
+      ? Math.round((afterWinAcc / afterWinCount) * 10) / 10
+      : null;
+  const afterLossAccuracy =
+    afterLossCount > 0
+      ? Math.round((afterLossAcc / afterLossCount) * 10) / 10
+      : null;
+
+  let tiltVerdict = "Need more back-to-back games";
+  if (
+    afterLossCount >= 3 &&
+    afterWinCount >= 2 &&
+    afterWinWinRate !== null &&
+    afterLossWinRate !== null
+  ) {
+    const winDelta = afterLossWinRate - afterWinWinRate;
+    const accDelta = (afterLossAccuracy ?? 0) - (afterWinAccuracy ?? 0);
+    if (winDelta >= 5 || (winDelta >= 0 && accDelta >= -1)) {
+      tiltVerdict = "Bounce-back fighter";
+    } else if (winDelta >= -8 && accDelta >= -3) {
+      tiltVerdict = "Ice-cold reset";
+    } else if (winDelta >= -18) {
+      tiltVerdict = "Mild rematch tilt";
+    } else {
+      tiltVerdict = "Heavy tilt risk after losses";
+    }
+  }
+
+  // Terminations
+  const terminationBreakdown = {
+    winsByCheckmate: 0,
+    winsByResignation: 0,
+    winsByTimeout: 0,
+    lossesByCheckmate: 0,
+    lossesByResignation: 0,
+    lossesByTimeout: 0,
+  };
+
+  for (const g of sorted) {
+    const t = g.termination.toLowerCase();
+    if (g.result === "win") {
+      if (t.includes("checkmate")) terminationBreakdown.winsByCheckmate += 1;
+      else if (t.includes("resign")) terminationBreakdown.winsByResignation += 1;
+      else if (t.includes("time")) terminationBreakdown.winsByTimeout += 1;
+    } else if (g.result === "loss") {
+      if (t.includes("checkmate")) terminationBreakdown.lossesByCheckmate += 1;
+      else if (t.includes("resign"))
+        terminationBreakdown.lossesByResignation += 1;
+      else if (t.includes("time")) terminationBreakdown.lossesByTimeout += 1;
+    }
+  }
+
+  // Time of day performance
+  const todBuckets: Record<
+    "Morning" | "Afternoon" | "Evening" | "Late Night",
+    { games: number; score: number; accSum: number }
+  > = {
+    Morning: { games: 0, score: 0, accSum: 0 },
+    Afternoon: { games: 0, score: 0, accSum: 0 },
+    Evening: { games: 0, score: 0, accSum: 0 },
+    "Late Night": { games: 0, score: 0, accSum: 0 },
+  };
+
+  for (const g of sorted) {
+    const hr = new Date(g.endTime * 1000).getHours();
+    const bucket: "Morning" | "Afternoon" | "Evening" | "Late Night" =
+      hr >= 6 && hr < 12
+        ? "Morning"
+        : hr >= 12 && hr < 18
+        ? "Afternoon"
+        : hr >= 18
+        ? "Evening"
+        : "Late Night";
+    todBuckets[bucket].games += 1;
+    todBuckets[bucket].score +=
+      g.result === "win" ? 1 : g.result === "draw" ? 0.5 : 0;
+    todBuckets[bucket].accSum += g.userAccuracy;
+  }
+
+  const timeOfDayPerformance = (
+    ["Morning", "Afternoon", "Evening", "Late Night"] as const
+  ).map((bucket) => {
+    const s = todBuckets[bucket];
+    return {
+      bucket,
+      games: s.games,
+      winRate: s.games > 0 ? Math.round((s.score / s.games) * 100) : 0,
+      accuracy:
+        s.games > 0 ? Math.round((s.accSum / s.games) * 10) / 10 : 0,
+    };
+  });
+
+  // Top recurring rivals (>= 2 games)
+  const rivalMap = new Map<
+    string,
+    {
+      username: string;
+      games: number;
+      win: number;
+      draw: number;
+      loss: number;
+      ratingSum: number;
+    }
+  >();
+  for (const g of sorted) {
+    const key = g.opponent.username.toLowerCase();
+    const prev = rivalMap.get(key) ?? {
+      username: g.opponent.username,
+      games: 0,
+      win: 0,
+      draw: 0,
+      loss: 0,
+      ratingSum: 0,
+    };
+    prev.games += 1;
+    if (g.result === "win") prev.win += 1;
+    else if (g.result === "draw") prev.draw += 1;
+    else prev.loss += 1;
+    prev.ratingSum += g.opponent.rating;
+    rivalMap.set(key, prev);
+  }
+
+  const topRivals = Array.from(rivalMap.values())
+    .filter((r) => r.games >= 2)
+    .map((r) => ({
+      username: r.username,
+      games: r.games,
+      win: r.win,
+      draw: r.draw,
+      loss: r.loss,
+      avgOpponentRating: Math.round(r.ratingSum / r.games),
+    }))
+    .sort((a, b) => {
+      if (b.games !== a.games) return b.games - a.games;
+      return b.avgOpponentRating - a.avgOpponentRating;
+    })
+    .slice(0, 6);
+
+  // Chronological accuracy trend + rolling 5-game average
+  const accuracyTrend = sorted.map((g, idx) => {
+    const start = Math.max(0, idx - 4);
+    const slice = sorted.slice(start, idx + 1);
+    const rollingAvg =
+      Math.round(
+        (slice.reduce((s, item) => s + item.userAccuracy, 0) / slice.length) *
+          10
+      ) / 10;
+    return {
+      index: idx + 1,
+      endTime: g.endTime,
+      opponent: g.opponent.username,
+      result: g.result,
+      accuracy: g.userAccuracy,
+      rollingAvg,
+    };
+  });
+
+  // Avg full-move length, advantage conversion, defensive survival
+  let totalFullMoves = 0;
+  let hadWinningEdge = 0;
+  let convertedWins = 0;
+  let facedLosingSpot = 0;
+  let survivedSpots = 0;
+
+  for (const g of sorted) {
+    totalFullMoves += Math.ceil(g.plyCount / 2);
+    const reachedWin = g.plies.some(
+      (p) => p.ply > 6 && (p.winProbBefore >= 80 || p.winProbAfter >= 80)
+    );
+    if (reachedWin) {
+      hadWinningEdge += 1;
+      if (g.result === "win") convertedWins += 1;
+    }
+
+    const reachedLost = g.plies.some(
+      (p) => p.ply > 6 && (p.winProbBefore <= 24 || p.winProbAfter <= 24)
+    );
+    if (reachedLost) {
+      facedLosingSpot += 1;
+      if (g.result === "win" || g.result === "draw") survivedSpots += 1;
+    }
+  }
+
+  const avgGameLength =
+    sorted.length > 0 ? Math.round(totalFullMoves / sorted.length) : 0;
+  const conversionRate =
+    hadWinningEdge >= 2
+      ? Math.round((convertedWins / hadWinningEdge) * 100)
+      : null;
+  const survivalRate =
+    facedLosingSpot >= 2
+      ? Math.round((survivedSpots / facedLosingSpot) * 100)
+      : null;
+
+  const windowLabel =
+    weekGamesCount > 0
+      ? `Last 7 Days (${sorted.length} games)`
+      : `Extended Sample (${sorted.length} games)`;
+
+  return {
+    windowLabel,
+    weekGamesCount,
+    pass2Depth,
+    multiPvCount,
+    whiteColorStats,
+    blackColorStats,
+    whiteOpenings,
+    blackOpenings,
+    winStreakBest,
+    lossStreakWorst,
+    tiltIndicator: {
+      sessionPairsAfterWin: afterWinCount,
+      sessionPairsAfterLoss: afterLossCount,
+      afterWinWinRate,
+      afterLossWinRate,
+      afterWinAccuracy,
+      afterLossAccuracy,
+      verdict: tiltVerdict,
+    },
+    terminationBreakdown,
+    timeOfDayPerformance,
+    topRivals,
+    accuracyTrend,
+    avgGameLength,
+    conversionRate,
+    survivalRate,
+  };
 }
 
 export async function analyzeGamesPipeline(params: {
@@ -888,6 +1260,8 @@ export async function analyzeGamesPipeline(params: {
   signal: AbortSignal;
   onProgress: (progress: AnalysisProgress) => void;
   shouldFinishEarly: () => boolean;
+  deepTier?: boolean;
+  weekGamesCount?: number;
 }): Promise<{
   analyzedGames: AnalyzedGame[];
   stats: WrappedStats;
@@ -902,6 +1276,8 @@ export async function analyzeGamesPipeline(params: {
     signal,
     onProgress,
     shouldFinishEarly,
+    deepTier = false,
+    weekGamesCount = 0,
   } = params;
 
   const parsedByGame = games.map((g) => ({
@@ -921,22 +1297,44 @@ export async function analyzeGamesPipeline(params: {
   let lastBrilliancies = 0;
   let lastBlunders = 0;
 
-  const pass1Depth = Math.max(10, depth - 2);
-  const pass1Movetime = depth === 14 ? 230 : depth === 12 ? 150 : 95;
+  let pass1Depth: number;
+  let pass1Movetime: number;
+  if (deepTier && games.length > 40) {
+    pass1Depth = depth === 14 ? 12 : depth === 12 ? 10 : 9;
+    pass1Movetime = depth === 14 ? 110 : depth === 12 ? 65 : 42;
+  } else if (deepTier) {
+    pass1Depth = Math.max(11, depth - 1);
+    pass1Movetime = depth === 14 ? 260 : depth === 12 ? 180 : 115;
+  } else {
+    pass1Depth = Math.max(10, depth - 2);
+    pass1Movetime = depth === 14 ? 230 : depth === 12 ? 150 : 95;
+  }
+
+  const minEarlyGames = deepTier ? 12 : 5;
+  const progressStep = games.length > 40 ? 12 : 4;
 
   // Pass 1: Scan game by game with concurrency inside each game across the worker pool
   for (let gi = 0; gi < parsedByGame.length; gi++) {
     if (signal.aborted) break;
-    if (shouldFinishEarly() && completedRawGames.length >= 5) {
+    if (shouldFinishEarly() && completedRawGames.length >= minEarlyGames) {
       break;
     }
 
     const entry = parsedByGame[gi];
     const uniqueFens: string[] = [];
     const seenInGame = new Set<string>();
+    const longEndgameSkip = deepTier && entry.plies.length > 84;
 
-    // Collect every position from ply 6 onward (before & after each ply)
+    // Collect positions from ply 6 onward (before & after each ply)
     for (let i = 5; i < entry.plies.length; i++) {
+      if (
+        longEndgameSkip &&
+        i >= 76 &&
+        i < entry.plies.length - 6 &&
+        i % 2 === 1
+      ) {
+        continue;
+      }
       const p = entry.plies[i];
       if (!evalCache.has(p.fenBefore) && !seenInGame.has(p.fenBefore)) {
         seenInGame.add(p.fenBefore);
@@ -964,7 +1362,7 @@ export async function analyzeGamesPipeline(params: {
         }
       } finally {
         completedPlies += 1;
-        if (completedPlies % 4 === 0) {
+        if (completedPlies % progressStep === 0) {
           const plyRatio = Math.min(
             1,
             completedPlies / Math.max(1, totalEstimatedPlies)
@@ -992,18 +1390,12 @@ export async function analyzeGamesPipeline(params: {
     if (signal.aborted) break;
     completedRawGames.push(entry);
 
-    // Quick tally for live progress ticker
-    const tempAnalyzed = completedRawGames.map((c) =>
-      buildAnalyzedGame(c.game, c.plies, evalCache)
-    );
-    lastBrilliancies = tempAnalyzed.reduce(
-      (s, g) => s + g.counts.brilliant + g.counts.great,
-      0
-    );
-    lastBlunders = tempAnalyzed.reduce(
-      (s, g) => s + g.counts.blunder + g.counts.missed_win,
-      0
-    );
+    // O(1) per-game incremental ticker update
+    const singleAnalyzed = buildAnalyzedGame(entry.game, entry.plies, evalCache);
+    lastBrilliancies +=
+      singleAnalyzed.counts.brilliant + singleAnalyzed.counts.great;
+    lastBlunders +=
+      singleAnalyzed.counts.blunder + singleAnalyzed.counts.missed_win;
 
     const plyRatio = Math.min(
       1,
@@ -1027,12 +1419,13 @@ export async function analyzeGamesPipeline(params: {
     throw err;
   }
 
-  // Pass 2: Deep MultiPV 2 refinement on top critical positions (depth 12-14)
+  // Pass 2: Deep Multi-PV refinement on top critical positions
   const initialAnalyzed = completedRawGames.map((c) =>
     buildAnalyzedGame(c.game, c.plies, evalCache)
   );
 
-  const refineCandidates: Array<{ fen: string; priority: number }> = [];
+  const mistakeRefine: Array<{ fen: string; priority: number }> = [];
+  const sharpRefine: Array<{ fen: string; priority: number }> = [];
   const seenRefine = new Set<string>();
 
   for (const g of initialAnalyzed) {
@@ -1051,22 +1444,75 @@ export async function analyzeGamesPipeline(params: {
         p.winProbBefore >= 18 &&
         p.winProbBefore <= 84;
 
-      if (isCriticalMistake || isSharpMatch) {
+      if (isCriticalMistake) {
         seenRefine.add(p.fenBefore);
-        refineCandidates.push({
+        mistakeRefine.push({
           fen: p.fenBefore,
-          priority: isCriticalMistake ? 100 + p.winDrop : 95,
+          priority: 100 + p.winDrop,
+        });
+      } else if (isSharpMatch) {
+        seenRefine.add(p.fenBefore);
+        sharpRefine.push({
+          fen: p.fenBefore,
+          priority: 95 + (50 - Math.abs(50 - p.winProbBefore)) * 0.2,
         });
       }
     }
   }
 
-  refineCandidates.sort((a, b) => b.priority - a.priority);
-  const toRefine = refineCandidates.slice(0, 24);
-  const pass2Depth = depth >= 12 ? Math.max(13, depth) : 11;
-  const pass2Movetime = depth === 14 ? 560 : depth === 12 ? 420 : 280;
+  mistakeRefine.sort((a, b) => b.priority - a.priority);
+  sharpRefine.sort((a, b) => b.priority - a.priority);
+
+  let toRefine: Array<{ fen: string; priority: number }>;
+  if (deepTier) {
+    // Balanced 64-position refinement: up to 40 blunders/missed wins + up to 24 sharp top moves
+    const pickedMistakes = mistakeRefine.slice(0, 40);
+    const pickedSharp = sharpRefine.slice(0, 64 - pickedMistakes.length);
+    toRefine = [...pickedMistakes, ...pickedSharp];
+    if (toRefine.length < 64) {
+      const usedFens = new Set(toRefine.map((x) => x.fen));
+      for (const extra of [...mistakeRefine, ...sharpRefine]) {
+        if (toRefine.length >= 64) break;
+        if (!usedFens.has(extra.fen)) {
+          usedFens.add(extra.fen);
+          toRefine.push(extra);
+        }
+      }
+    }
+  } else {
+    toRefine = [...mistakeRefine, ...sharpRefine]
+      .sort((a, b) => b.priority - a.priority)
+      .slice(0, 24);
+  }
+
+  const pass2MultiPv = deepTier ? 3 : 2;
+  const pass2Depth = deepTier
+    ? Math.min(16, Math.max(14, depth + 2))
+    : depth >= 12
+    ? Math.max(13, depth)
+    : 11;
+  const pass2Movetime = deepTier
+    ? depth === 14
+      ? 850
+      : depth === 12
+      ? 650
+      : 450
+    : depth === 14
+    ? 560
+    : depth === 12
+    ? 420
+    : 280;
 
   let refinedDone = 0;
+  const initialBrilliancies = initialAnalyzed.reduce(
+    (s, g) => s + g.counts.brilliant + g.counts.great,
+    0
+  );
+  const initialBlunders = initialAnalyzed.reduce(
+    (s, g) => s + g.counts.blunder + g.counts.missed_win,
+    0
+  );
+
   await Promise.all(
     toRefine.map(async ({ fen }) => {
       if (signal.aborted) return;
@@ -1074,7 +1520,7 @@ export async function analyzeGamesPipeline(params: {
         const deepEval = await pool.evaluatePosition(fen, {
           depth: pass2Depth,
           movetime: pass2Movetime,
-          multiPv: 2,
+          multiPv: pass2MultiPv,
           signal,
         });
         evalCache.set(fen, deepEval);
@@ -1094,14 +1540,8 @@ export async function analyzeGamesPipeline(params: {
             91,
             Math.round(75 + (refinedDone / Math.max(1, toRefine.length)) * 16)
           ),
-          brillianciesFound: initialAnalyzed.reduce(
-            (s, g) => s + g.counts.brilliant + g.counts.great,
-            0
-          ),
-          blundersFound: initialAnalyzed.reduce(
-            (s, g) => s + g.counts.blunder + g.counts.missed_win,
-            0
-          ),
+          brillianciesFound: initialBrilliancies,
+          blundersFound: initialBlunders,
         });
       }
     })
@@ -1110,8 +1550,21 @@ export async function analyzeGamesPipeline(params: {
   const analyzedGames = completedRawGames.map((c) =>
     buildAnalyzedGame(c.game, c.plies, evalCache)
   );
-  const stats = computeWrappedStats(analyzedGames, archiveSummary, profile);
-  const puzzles = extractPuzzles(analyzedGames);
+  const baseStats = computeWrappedStats(analyzedGames, archiveSummary, profile);
+  const stats: WrappedStats = deepTier
+    ? {
+        ...baseStats,
+        isDeepTier: true,
+        deepInsights: computeDeepInsights(
+          analyzedGames,
+          weekGamesCount,
+          pass2Depth,
+          pass2MultiPv
+        ),
+      }
+    : baseStats;
+
+  const puzzles = extractPuzzles(analyzedGames, deepTier);
 
   return { analyzedGames, stats, puzzles };
 }

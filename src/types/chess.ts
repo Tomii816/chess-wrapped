@@ -80,6 +80,81 @@ export interface ChessComApiResponse {
   profile: ChessProfile;
   archiveSummary: ArchiveSummary;
   games: RawCuratedGame[];
+  isDeepTier?: boolean;
+  weekGamesCount?: number;
+}
+
+export interface OpeningBreakdownRow {
+  name: string;
+  games: number;
+  win: number;
+  draw: number;
+  loss: number;
+  winRate: number;
+  avgAccuracy: number;
+}
+
+export interface DeepPlayerInsights {
+  windowLabel: string;
+  weekGamesCount: number;
+  pass2Depth: number;
+  multiPvCount: number;
+  whiteColorStats: {
+    games: number;
+    winRate: number;
+    accuracy: number;
+  };
+  blackColorStats: {
+    games: number;
+    winRate: number;
+    accuracy: number;
+  };
+  whiteOpenings: OpeningBreakdownRow[];
+  blackOpenings: OpeningBreakdownRow[];
+  winStreakBest: number;
+  lossStreakWorst: number;
+  tiltIndicator: {
+    sessionPairsAfterWin: number;
+    sessionPairsAfterLoss: number;
+    afterWinWinRate: number | null;
+    afterLossWinRate: number | null;
+    afterWinAccuracy: number | null;
+    afterLossAccuracy: number | null;
+    verdict: string;
+  };
+  terminationBreakdown: {
+    winsByCheckmate: number;
+    winsByResignation: number;
+    winsByTimeout: number;
+    lossesByCheckmate: number;
+    lossesByResignation: number;
+    lossesByTimeout: number;
+  };
+  timeOfDayPerformance: Array<{
+    bucket: "Morning" | "Afternoon" | "Evening" | "Late Night";
+    games: number;
+    winRate: number;
+    accuracy: number;
+  }>;
+  topRivals: Array<{
+    username: string;
+    games: number;
+    win: number;
+    draw: number;
+    loss: number;
+    avgOpponentRating: number;
+  }>;
+  accuracyTrend: Array<{
+    index: number;
+    endTime: number;
+    opponent: string;
+    result: "win" | "loss" | "draw";
+    accuracy: number;
+    rollingAvg: number;
+  }>;
+  avgGameLength: number;
+  conversionRate: number | null;
+  survivalRate: number | null;
 }
 
 export interface EngineLine {
@@ -197,6 +272,8 @@ export interface WrappedStats {
     tagline: string;
     accent: PersonaAccent;
   };
+  isDeepTier?: boolean;
+  deepInsights?: DeepPlayerInsights;
 }
 
 export interface PuzzleItem {
@@ -247,6 +324,7 @@ export interface CoachingReport {
     timeframe: string;
   }[];
   coachNote: string;
+  deepVerdict?: string;
 }
 
 export interface MoveExplanation {

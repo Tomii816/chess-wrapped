@@ -357,7 +357,7 @@ export function ShareableCard({
                   <Award className="h-3.5 w-3.5" /> Top Edge
                 </p>
                 <ul className="mt-2 space-y-1.5 text-xs text-slate-200">
-                  {report.strengths.map((s) => (
+                  {report.strengths.slice(0, 3).map((s) => (
                     <li key={s.title} className="flex items-start gap-1.5">
                       <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
                       <span>
@@ -373,7 +373,7 @@ export function ShareableCard({
                   <Shield className="h-3.5 w-3.5" /> Key Leaks
                 </p>
                 <ul className="mt-2 space-y-1.5 text-xs text-slate-200">
-                  {report.leaks.map((l) => (
+                  {report.leaks.slice(0, 3).map((l) => (
                     <li key={l.title} className="flex items-start gap-1.5">
                       <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400" />
                       <span>
@@ -463,7 +463,10 @@ export const ExportWrappedPoster = forwardRef<
             <Crown className="h-3.5 w-3.5" /> Chess Wrapped
           </div>
           <p className="mt-1.5 font-mono text-[11px] text-slate-400">
-            {stats.scannedCount} Games · Stockfish 19
+            {stats.deepInsights
+              ? stats.deepInsights.windowLabel
+              : `${stats.scannedCount} Games`}{" "}
+            · Stockfish 19
           </p>
         </div>
       </div>
@@ -554,7 +557,7 @@ export const ExportWrappedPoster = forwardRef<
             What You Do Right
           </p>
           <ul className="mt-2.5 space-y-2 text-xs text-slate-200">
-            {report.strengths.map((s) => (
+            {report.strengths.slice(0, 3).map((s) => (
               <li key={s.title}>
                 <span className="font-semibold text-white">{s.title}:</span>{" "}
                 {s.detail}
@@ -567,7 +570,7 @@ export const ExportWrappedPoster = forwardRef<
             What You Should Fix
           </p>
           <ul className="mt-2.5 space-y-2 text-xs text-slate-200">
-            {report.leaks.map((l) => (
+            {report.leaks.slice(0, 3).map((l) => (
               <li key={l.title}>
                 <span className="font-semibold text-white">{l.title}:</span>{" "}
                 {l.detail}
