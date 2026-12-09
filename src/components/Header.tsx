@@ -4,6 +4,7 @@ import React from "react";
 import { motion } from "framer-motion";
 import {
   Crown,
+  Flame,
   Gamepad2,
   ListChecks,
   RotateCcw,
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 import { useSound } from "@/hooks/useSound";
 
-export type ResultsTab = "wrapped" | "puzzles" | "explorer";
+export type ResultsTab = "wrapped" | "puzzles" | "brilliants" | "explorer";
 
 interface HeaderProps {
   hasResults: boolean;
@@ -22,6 +23,8 @@ interface HeaderProps {
   onNewSearch: () => void;
   puzzleCount: number;
   username?: string;
+  isPremium?: boolean;
+  brilliantCount?: number;
 }
 
 const TABS: Array<{
@@ -29,9 +32,17 @@ const TABS: Array<{
   label: string;
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
+  premiumOnly?: boolean;
 }> = [
   { id: "wrapped", label: "Wrapped Card", shortLabel: "Card", icon: Sparkles },
   { id: "puzzles", label: "Replay Moments", shortLabel: "Moments", icon: Gamepad2 },
+  {
+    id: "brilliants",
+    label: "Brilliant !!",
+    shortLabel: "!! Vault",
+    icon: Flame,
+    premiumOnly: true,
+  },
   { id: "explorer", label: "Scanned Games", shortLabel: "Games", icon: ListChecks },
 ];
 
@@ -42,12 +53,15 @@ export function Header({
   onNewSearch,
   puzzleCount,
   username,
+  isPremium = false,
+  brilliantCount = 0,
 }: HeaderProps) {
   const { muted, toggleMute, playSelect } = useSound();
+  const visibleTabs = TABS.filter((tab) => !tab.premiumOnly || isPremium);
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#06070d]/75 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-3 py-3 sm:px-6">
         <button
           type="button"
           onClick={() => {
@@ -62,13 +76,19 @@ export function Header({
             </div>
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <span className="font-display text-base font-bold tracking-tight text-white">
                 Chess Wrapped
               </span>
               {username && hasResults && (
                 <span className="hidden rounded-full border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[11px] text-cyan-300 sm:inline-block">
                   @{username}
+                </span>
+              )}
+              {isPremium && hasResults && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/45 bg-gradient-to-r from-amber-400/20 to-[#1baca6]/20 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                  <Crown className="h-2.5 w-2.5 text-amber-300" />
+                  PREMIUM
                 </span>
               )}
             </div>
@@ -81,9 +101,9 @@ export function Header({
         {hasResults && (
           <nav
             aria-label="Workspace views"
-            className="order-3 flex w-full items-center justify-center gap-1 rounded-2xl border border-white/10 bg-white/[0.04] p-1 md:order-2 md:w-auto"
+            className="order-3 flex w-full items-center justify-between gap-0.5 rounded-2xl border border-white/10 bg-white/[0.04] p-1 md:order-2 md:w-auto md:justify-center md:gap-1"
           >
-            {TABS.map((tab) => {
+            {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
               return (
@@ -94,9 +114,11 @@ export function Header({
                     playSelect();
                     onTabChange(tab.id);
                   }}
-                  className={`relative flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-medium transition-colors sm:flex-initial sm:px-3.5 sm:text-sm ${
+                  className={`relative flex shrink-0 items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-medium transition-colors sm:gap-1.5 sm:px-3.5 sm:text-sm ${
                     isActive
                       ? "text-white"
+                      : tab.id === "brilliants"
+                      ? "text-cyan-300 hover:text-white"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -104,10 +126,18 @@ export function Header({
                     <motion.span
                       layoutId="activeResultsTab"
                       transition={{ type: "spring", bounce: 0.2, duration: 0.45 }}
-                      className="absolute inset-0 rounded-xl bg-gradient-to-r from-violet-500/25 via-cyan-500/20 to-emerald-500/25 border border-white/15 shadow-sm"
+                      className={`absolute inset-0 rounded-xl border shadow-sm ${
+                        tab.id === "brilliants"
+                          ? "border-cyan-400/60 bg-gradient-to-r from-cyan-500/35 via-teal-400/25 to-cyan-400/25 shadow-[0_0_20px_-4px_rgba(34,211,238,0.5)]"
+                          : "border-white/15 bg-gradient-to-r from-violet-500/25 via-cyan-500/20 to-emerald-500/25"
+                      }`}
                     />
                   )}
-                  <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                  <Icon
+                    className={`relative z-10 h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5 ${
+                      tab.id === "brilliants" ? "text-cyan-300" : ""
+                    }`}
+                  />
                   <span className="relative z-10 whitespace-nowrap sm:hidden">
                     {tab.shortLabel}
                   </span>
@@ -115,8 +145,13 @@ export function Header({
                     {tab.label}
                   </span>
                   {tab.id === "puzzles" && puzzleCount > 0 && (
-                    <span className="relative z-10 rounded-full bg-emerald-400/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-emerald-300">
+                    <span className="relative z-10 rounded-full bg-emerald-400/20 px-1 py-0 font-mono text-[9px] font-semibold text-emerald-300 sm:px-1.5 sm:text-[10px]">
                       {puzzleCount}
+                    </span>
+                  )}
+                  {tab.id === "brilliants" && brilliantCount > 0 && (
+                    <span className="relative z-10 rounded-full bg-gradient-to-r from-cyan-400/30 to-teal-400/30 px-1 py-0 font-mono text-[9px] font-bold text-cyan-200 sm:px-1.5 sm:text-[10px]">
+                      {brilliantCount}
                     </span>
                   )}
                 </button>

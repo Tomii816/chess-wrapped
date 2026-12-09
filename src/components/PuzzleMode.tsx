@@ -15,6 +15,7 @@ import {
   Swords,
   XCircle,
 } from "lucide-react";
+import { BrilliantSquareBadge } from "@/components/BrilliantVault";
 import { EvalBar } from "@/components/EvalBar";
 import { useSound } from "@/hooks/useSound";
 import { generateHeuristicMoveExplanation } from "@/lib/heuristic-coach";
@@ -42,7 +43,13 @@ export function PuzzleMode({
   initialPuzzleId,
   onInspectGame,
 }: PuzzleModeProps) {
-  const { playMoveFromFlags, playCorrect, playWrong, playSelect } = useSound();
+  const {
+    playMoveFromFlags,
+    playCorrect,
+    playBrilliant,
+    playWrong,
+    playSelect,
+  } = useSound();
 
   const [filter, setFilter] = useState<PuzzleFilter>("all");
   const [activeId, setActiveId] = useState<string>(
@@ -297,7 +304,8 @@ export function PuzzleMode({
             } catch {
               setStatus("solved");
               setSolvedIds((prev) => new Set(prev).add(activePuzzle.id));
-              playCorrect();
+              if (activePuzzle.isBrilliantMove) playBrilliant();
+              else playCorrect();
               void fetchMoveExplanation(activePuzzle);
             }
           }, 440);
@@ -306,12 +314,15 @@ export function PuzzleMode({
 
         setStatus("solved");
         setStatusMessage(
-          activePuzzle.kind === "brilliance"
+          activePuzzle.isBrilliantMove
+            ? `Brilliant!! ${playedMove.san}!! matched your brilliant sacrifice.`
+            : activePuzzle.kind === "brilliance"
             ? `Nailed it! ${playedMove.san} matched your game's top move.`
             : `Solved! ${playedMove.san} rewrites the turning point cleanly.`
         );
         setSolvedIds((prev) => new Set(prev).add(activePuzzle.id));
-        playCorrect();
+        if (activePuzzle.isBrilliantMove) playBrilliant();
+        else playCorrect();
         void fetchMoveExplanation(activePuzzle);
         return true;
       }
@@ -530,7 +541,10 @@ export function PuzzleMode({
       arrows.push({
         startSquare: best.slice(0, 2),
         endSquare: best.slice(2, 4),
-        color: "rgba(52, 211, 153, 0.88)",
+        color:
+          activePuzzle.isBrilliantMove || activePuzzle.kind === "brilliance"
+            ? "rgba(34, 211, 238, 0.92)"
+            : "rgba(52, 211, 153, 0.88)",
       });
     }
     if (
@@ -558,10 +572,16 @@ export function PuzzleMode({
     };
   }
   if (hintSquare) {
-    squareStyles[hintSquare] = {
-      boxShadow: "inset 0 0 0 3px rgba(52, 211, 153, 0.9)",
-      backgroundColor: "rgba(52, 211, 153, 0.25)",
-    };
+    squareStyles[hintSquare] =
+      activePuzzle.isBrilliantMove || activePuzzle.kind === "brilliance"
+        ? {
+            boxShadow: "inset 0 0 0 3px rgba(34, 211, 238, 0.92)",
+            backgroundColor: "rgba(34, 211, 238, 0.28)",
+          }
+        : {
+            boxShadow: "inset 0 0 0 3px rgba(52, 211, 153, 0.9)",
+            backgroundColor: "rgba(52, 211, 153, 0.25)",
+          };
   }
   if (attemptMoveUci && status === "wrong") {
     squareStyles[attemptMoveUci.slice(0, 2)] = {
@@ -595,6 +615,13 @@ export function PuzzleMode({
 
   const isBoardInteractive =
     status !== "solved" && status !== "revealed" && !checkingEngine;
+
+  const isBrilliantGlow = Boolean(
+    activePuzzle &&
+      (activePuzzle.isBrilliantMove ||
+        (activePuzzle.kind === "brilliance" &&
+          (status === "solved" || status === "revealed")))
+  );
 
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
@@ -670,7 +697,26 @@ export function PuzzleMode({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
         {/* Board + Eval Bar */}
         <div className="lg:col-span-6">
-          <div className="glass-card relative rounded-3xl p-4 sm:p-5">
+          <div
+            className={`glass-card relative overflow-hidden rounded-3xl p-4 sm:p-5 transition-all duration-300 ${
+              isBrilliantGlow
+                ? "border border-cyan-400/55 bg-gradient-to-br from-cyan-500/[0.16] via-teal-500/[0.12] to-transparent shadow-[0_0_64px_-12px_rgba(34,211,238,0.58),0_0_30px_-8px_rgba(20,184,166,0.45)]"
+                : ""
+            }`}
+          >
+            {isBrilliantGlow && (
+              <>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-16 -top-16 h-60 w-60 rounded-full bg-gradient-to-br from-cyan-400/35 via-teal-400/25 to-transparent blur-3xl"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-16 -left-16 h-52 w-52 rounded-full bg-gradient-to-tr from-teal-500/28 via-cyan-400/20 to-transparent blur-3xl"
+                />
+              </>
+            )}
+            <div className="relative z-10">
             <div className="flex items-stretch gap-3">
               <EvalBar
                 cp={currentEval.cp}
@@ -678,10 +724,16 @@ export function PuzzleMode({
                 orientation={activePuzzle.userColor}
               />
 
-              <div className="relative flex-1 overflow-hidden rounded-2xl border border-white/15 shadow-2xl">
+              <div
+                className={`relative flex-1 overflow-hidden rounded-2xl border shadow-2xl transition-all duration-300 ${
+                  isBrilliantGlow
+                    ? "border-cyan-300/65 shadow-[0_0_32px_-6px_rgba(34,211,238,0.55)]"
+                    : "border-white/15"
+                }`}
+              >
                 <Chessboard
                   options={{
-                    id: `puzzle-board-${activePuzzle.id}`,
+                    id: `puzzle-board-${activePuzzle.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
                     position: boardFen || activePuzzle.fen,
                     boardOrientation: activePuzzle.userColor,
                     allowDragging: isBoardInteractive,
@@ -711,6 +763,16 @@ export function PuzzleMode({
                     animationDurationInMs: 180,
                   }}
                 />
+
+                {activePuzzle.isBrilliantMove &&
+                  (status === "solved" || status === "revealed") && (
+                    <BrilliantSquareBadge
+                      square={activePuzzle.bestMoveUci.slice(2, 4)}
+                      orientation={activePuzzle.userColor}
+                      isStrict
+                      size="md"
+                    />
+                  )}
 
                 {/* Inline Pawn Promotion Picker */}
                 {pendingPromo && (
@@ -754,7 +816,14 @@ export function PuzzleMode({
                 <div className="flex items-center gap-4">
                   {(status === "solved" || status === "revealed") && (
                     <span className="flex items-center gap-1.5">
-                      <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                      <span
+                        className={`h-2.5 w-2.5 rounded-full ${
+                          activePuzzle.isBrilliantMove ||
+                          activePuzzle.kind === "brilliance"
+                            ? "bg-cyan-400"
+                            : "bg-emerald-400"
+                        }`}
+                      />
                       Best ({activePuzzle.bestMoveSan})
                     </span>
                   )}
@@ -773,6 +842,7 @@ export function PuzzleMode({
                 </span>
               </div>
             )}
+            </div>
           </div>
         </div>
 
@@ -782,13 +852,17 @@ export function PuzzleMode({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider ${
-                  activePuzzle.kind === "brilliance"
-                    ? "border border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+                  activePuzzle.isBrilliantMove
+                    ? "border border-cyan-300/55 bg-gradient-to-r from-cyan-500/25 to-teal-500/20 text-cyan-200 shadow-[0_0_16px_-4px_rgba(34,211,238,0.5)]"
+                    : activePuzzle.kind === "brilliance"
+                    ? "border border-cyan-400/35 bg-cyan-500/15 text-cyan-300"
                     : "border border-rose-400/35 bg-rose-500/15 text-rose-300"
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {activePuzzle.kind === "brilliance"
+                {activePuzzle.isBrilliantMove
+                  ? "!! TRUE BRILLIANT · Relive Your Brilliance"
+                  : activePuzzle.kind === "brilliance"
                   ? "Relive Your Brilliance"
                   : "Rewrite History"}
               </span>
@@ -800,8 +874,10 @@ export function PuzzleMode({
             </div>
 
             <h2 className="mt-3 font-display text-xl font-bold text-white sm:text-2xl">
-              {activePuzzle.kind === "brilliance"
-                ? "Spot the sparkling move you found!"
+              {activePuzzle.isBrilliantMove
+                ? "Find the !! sacrifice you unleashed!"
+                : activePuzzle.kind === "brilliance"
+                ? "Spot the brilliant move you found!"
                 : "Find the saving move you missed!"}
             </h2>
 
@@ -826,7 +902,10 @@ export function PuzzleMode({
                   checkingEngine
                     ? "border-cyan-400/30 bg-cyan-500/10 text-cyan-200"
                     : status === "solved"
-                    ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-200"
+                    ? activePuzzle.isBrilliantMove ||
+                      activePuzzle.kind === "brilliance"
+                      ? "border-cyan-400/45 bg-gradient-to-r from-cyan-500/18 to-teal-500/14 text-cyan-100"
+                      : "border-emerald-400/35 bg-emerald-500/12 text-emerald-200"
                     : status === "progress"
                     ? "border-violet-400/35 bg-violet-500/12 text-violet-200"
                     : status === "wrong"

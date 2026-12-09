@@ -152,7 +152,13 @@ export function ShareableCard({
         }
       >
         {/* FRONT FACE */}
-        <div className="backface-hidden glass-card relative overflow-hidden rounded-3xl p-6 sm:p-7">
+        <div
+          className={`backface-hidden glass-card relative overflow-hidden rounded-3xl p-6 sm:p-7 ${
+            stats.isPremium
+              ? "border border-amber-400/35 shadow-[0_24px_80px_-24px_rgba(27,172,166,0.35)]"
+              : ""
+          }`}
+        >
           <div
             aria-hidden="true"
             className={`pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-gradient-to-br ${accent.glow} blur-3xl`}
@@ -191,10 +197,17 @@ export function ShareableCard({
                 </div>
               </div>
 
-              <span className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-300">
-                <Crown className="h-3 w-3 text-emerald-300" />
-                Wrapped
-              </span>
+              {stats.isPremium ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/45 bg-gradient-to-r from-amber-400/20 via-amber-300/15 to-[#1baca6]/25 px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-200 shadow-[0_0_20px_-6px_rgba(251,191,36,0.55)]">
+                  <Crown className="h-3 w-3 text-amber-300" />
+                  PREMIUM
+                </span>
+              ) : (
+                <span className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+                  <Crown className="h-3 w-3 text-emerald-300" />
+                  Wrapped
+                </span>
+              )}
             </div>
 
             {/* Persona Badge & Title */}
@@ -238,8 +251,13 @@ export function ShareableCard({
                     </span>
                   </p>
                   <p className="font-mono text-[11px] text-slate-400">
-                    {stats.counts.brilliant + stats.counts.great} spark moves ·{" "}
-                    {stats.avgCpl} avg CPL
+                    <span className="text-cyan-300">
+                      {stats.counts.brilliant + stats.counts.great}{" "}
+                      {stats.counts.brilliant + stats.counts.great === 1
+                        ? "brilliant"
+                        : "brilliants"}
+                    </span>{" "}
+                    · {stats.avgCpl} avg CPL
                   </p>
                 </div>
               </div>
@@ -459,9 +477,15 @@ export const ExportWrappedPoster = forwardRef<
         </div>
 
         <div className="text-right">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold text-emerald-300">
-            <Crown className="h-3.5 w-3.5" /> Chess Wrapped
-          </div>
+          {stats.isPremium ? (
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-gradient-to-r from-amber-400/20 to-[#1baca6]/25 px-3 py-1 font-mono text-xs font-bold uppercase tracking-wider text-amber-200">
+              <Crown className="h-3.5 w-3.5 text-amber-300" /> PREMIUM Wrapped
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+              <Crown className="h-3.5 w-3.5" /> Chess Wrapped
+            </div>
+          )}
           <p className="mt-1.5 font-mono text-[11px] text-slate-400">
             {stats.deepInsights
               ? stats.deepInsights.windowLabel
@@ -504,8 +528,11 @@ export const ExportWrappedPoster = forwardRef<
             <p className="font-mono text-xs text-cyan-300">
               Clutch {stats.clutchRating}/99
             </p>
-            <p className="font-mono text-xs text-emerald-300">
-              {stats.counts.brilliant + stats.counts.great} Spark Moves
+            <p className="font-mono text-xs text-cyan-300">
+              {stats.counts.brilliant + stats.counts.great}{" "}
+              {stats.counts.brilliant + stats.counts.great === 1
+                ? "Brilliant"
+                : "Brilliants"}
             </p>
           </div>
         </div>

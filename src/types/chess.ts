@@ -81,7 +81,148 @@ export interface ChessComApiResponse {
   archiveSummary: ArchiveSummary;
   games: RawCuratedGame[];
   isDeepTier?: boolean;
+  isPremium?: boolean;
   weekGamesCount?: number;
+}
+
+export interface LifetimeCompactGame {
+  id: string;
+  url: string;
+  endTime: number;
+  timeClass: TimeClass;
+  timeControlRaw: string;
+  timeControlLabel: string;
+  rated: boolean;
+  userColor: "white" | "black";
+  userRating: number;
+  userResult: "win" | "loss" | "draw";
+  userResultRaw: string;
+  opponent: {
+    username: string;
+    rating: number;
+    resultRaw: string;
+  };
+  openingName: string;
+  ecoCode?: string;
+  ecoUrl?: string;
+  movesSan: string[];
+  plyCount: number;
+}
+
+export interface LifetimeApiResponse {
+  username: string;
+  monthsCount: number;
+  totalStandardGames: number;
+  cappedAt: number;
+  games: LifetimeCompactGame[];
+}
+
+export type SacrificeCategory =
+  | "queen_sac"
+  | "exchange_sac"
+  | "piece_sac"
+  | "tactical_sac";
+
+export interface BrilliantMoveItem {
+  id: string;
+  gameId: string;
+  gameUrl: string;
+  ply: number;
+  moveNumber: number;
+  userColor: "white" | "black";
+  san: string;
+  uci: string;
+  from: string;
+  to: string;
+  sacrificedPiece: "Q" | "R" | "B" | "N";
+  sacrificedPieceName: string;
+  category: SacrificeCategory;
+  categoryLabel: string;
+  isStrictBrilliant: boolean;
+  fenPrev: string | null;
+  prevMoveSan: string | null;
+  prevMoveUci: string | null;
+  fenBefore: string;
+  fenAfter: string;
+  evalBefore: EvalResult;
+  evalAfter: EvalResult;
+  secondBestCp: number | null;
+  gapCp: number;
+  cpl: number;
+  materialDiffAfter: number;
+  bestContinuationUci: string[];
+  acceptedLineUci: string[];
+  acceptedSan: string | null;
+  opponent: {
+    username: string;
+    rating: number;
+  };
+  userRating: number;
+  openingName: string;
+  timeClass: TimeClass;
+  timeControlLabel: string;
+  gameResult: "win" | "loss" | "draw";
+  endTime: number;
+}
+
+export interface BrilliantScanProgress {
+  stage:
+    | "idle"
+    | "fetching"
+    | "prefiltering"
+    | "screening"
+    | "verifying"
+    | "done"
+    | "cancelled"
+    | "error";
+  fetchedGames: number;
+  totalStandardGames: number;
+  monthsCount: number;
+  candidatesTotal: number;
+  screenedCount: number;
+  verifiedTotal: number;
+  verifiedCount: number;
+  strictBrilliantCount: number;
+  sharpSacCount: number;
+  errorMessage?: string;
+}
+
+export interface PieceStatRow {
+  piece: "P" | "N" | "B" | "R" | "Q" | "K";
+  label: string;
+  moves: number;
+  accuracy: number;
+  avgCpl: number;
+  blunders: number;
+  greatOrBrilliant: number;
+}
+
+export interface CastlingSplitStat {
+  label: string;
+  games: number;
+  winRate: number;
+  accuracy: number;
+}
+
+export interface OpeningRecommendation {
+  color: "white" | "black";
+  name: string;
+  eco: string;
+  movesPreview: string;
+  styleTag: string;
+  fitReason: string;
+  replacesOpening?: string;
+  targetOutcome: string;
+}
+
+export interface ActionableTip {
+  id: string;
+  category: "Openings" | "Tactics" | "Endgame" | "Time" | "Mindset";
+  priority: "High" | "Medium";
+  title: string;
+  metricBadge: string;
+  action: string;
+  targetDrill: string;
 }
 
 export interface OpeningBreakdownRow {
@@ -155,6 +296,36 @@ export interface DeepPlayerInsights {
   avgGameLength: number;
   conversionRate: number | null;
   survivalRate: number | null;
+  ratingTrajectory?: Array<{
+    index: number;
+    endTime: number;
+    rating: number;
+    timeClass: TimeClass;
+    result: "win" | "loss" | "draw";
+  }>;
+  moveQualityCounts?: {
+    brilliant: number;
+    great: number;
+    best: number;
+    good: number;
+    inaccuracy: number;
+    mistake: number;
+    missedWin: number;
+    blunder: number;
+  };
+  phaseBreakdown?: {
+    opening: { moves: number; avgCpl: number; blunderShare: number; accuracy: number };
+    middlegame: { moves: number; avgCpl: number; blunderShare: number; accuracy: number };
+    endgame: { moves: number; avgCpl: number; blunderShare: number; accuracy: number };
+  };
+  pieceStats?: PieceStatRow[];
+  castlingStats?: CastlingSplitStat[];
+  firstBlunderAvgMove?: {
+    user: number | null;
+    opponent: number | null;
+  };
+  openingRecommendations?: OpeningRecommendation[];
+  actionableTips?: ActionableTip[];
 }
 
 export interface EngineLine {
@@ -273,6 +444,7 @@ export interface WrappedStats {
     accent: PersonaAccent;
   };
   isDeepTier?: boolean;
+  isPremium?: boolean;
   deepInsights?: DeepPlayerInsights;
 }
 
@@ -281,6 +453,7 @@ export interface PuzzleItem {
   gameId: string;
   ply: number;
   kind: "brilliance" | "rewrite";
+  isBrilliantMove?: boolean;
   fen: string;
   userColor: "white" | "black";
   moveNumber: number;

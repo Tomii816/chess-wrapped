@@ -1,20 +1,29 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AnalysisLoader } from "@/components/AnalysisLoader";
+import { BrilliantVault } from "@/components/BrilliantVault";
 import { GamesExplorer } from "@/components/GamesExplorer";
 import { Header, type ResultsTab } from "@/components/Header";
 import { LandingHero } from "@/components/LandingHero";
 import { PuzzleMode } from "@/components/PuzzleMode";
 import { WrappedView } from "@/components/WrappedView";
 import { analyzeGamesPipeline } from "@/lib/analysis";
+import {
+  extractSeedBrilliants,
+  loadCachedBrilliants,
+  mergeBrilliantItems,
+  scanLifetimeBrilliants,
+} from "@/lib/brilliants";
 import { generateHeuristicReport } from "@/lib/heuristic-coach";
 import { StockfishPool } from "@/lib/stockfish-pool";
 import type {
   AnalysisDepth,
   AnalysisProgress,
   AnalyzedGame,
+  BrilliantMoveItem,
+  BrilliantScanProgress,
   ChessComApiResponse,
   ChessProfile,
   CoachingReport,
@@ -43,6 +52,19 @@ const INITIAL_PROGRESS: AnalysisProgress = {
   blundersFound: 0,
 };
 
+const IDLE_BRILLIANT_PROGRESS: BrilliantScanProgress = {
+  stage: "idle",
+  fetchedGames: 0,
+  totalStandardGames: 0,
+  monthsCount: 0,
+  candidatesTotal: 0,
+  screenedCount: 0,
+  verifiedTotal: 0,
+  verifiedCount: 0,
+  strictBrilliantCount: 0,
+  sharpSacCount: 0,
+};
+
 export function ChessWrappedApp() {
   const [phase, setPhase] = useState<AppPhase>("landing");
   const [username, setUsername] = useState("");
@@ -51,10 +73,18 @@ export function ChessWrappedApp() {
 
   const [loadingProfile, setLoadingProfile] = useState<ChessProfile | null>(null);
   const [isDeepTier, setIsDeepTier] = useState(false);
+  const [isPremium, setIsPremium] = useState(false);
   const [progress, setProgress] = useState<AnalysisProgress>(INITIAL_PROGRESS);
 
   const [results, setResults] = useState<ResultsState | null>(null);
   const [activeTab, setActiveTab] = useState<ResultsTab>("wrapped");
+
+  const [brilliantItems, setBrilliantItems] = useState<BrilliantMoveItem[]>([]);
+  const [brilliantProgress, setBrilliantProgress] =
+    useState<BrilliantScanProgress>(IDLE_BRILLIANT_PROGRESS);
+  const [brilliantUpdatedAt, setBrilliantUpdatedAt] = useState<number | null>(
+    null
+  );
 
   const [deepLinkPuzzleId, setDeepLinkPuzzleId] = useState<string | null>(null);
   const [deepLinkExplorer, setDeepLinkExplorer] = useState<{
@@ -65,12 +95,16 @@ export function ChessWrappedApp() {
   const abortRef = useRef<AbortController | null>(null);
   const poolRef = useRef<StockfishPool | null>(null);
   const finishEarlyRef = useRef<boolean>(false);
+  const brilliantAbortRef = useRef<AbortController | null>(null);
+  const scannedUserRef = useRef<string | null>(null);
 
   const cleanupWorkers = () => {
     abortRef.current?.abort();
     abortRef.current = null;
     poolRef.current?.terminateAll();
     poolRef.current = null;
+    brilliantAbortRef.current?.abort();
+    brilliantAbortRef.current = null;
   };
 
   useEffect(() => {
@@ -78,6 +112,63 @@ export function ChessWrappedApp() {
       cleanupWorkers();
     };
   }, []);
+
+  const triggerBrilliantScan = useCallback(async (targetUser: string) => {
+    const clean = targetUser.trim().toLowerCase();
+    if (!clean) return;
+    brilliantAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    brilliantAbortRef.current = ctrl;
+    scannedUserRef.current = clean;
+
+    try {
+      const res = await scanLifetimeBrilliants({
+        username: clean,
+        signal: ctrl.signal,
+        onProgress: setBrilliantProgress,
+        onFound: (item) => {
+          setBrilliantItems((prev) => mergeBrilliantItems(prev, [item]));
+        },
+      });
+      if (!ctrl.signal.aborted) {
+        setBrilliantItems((prev) => mergeBrilliantItems(prev, res.items));
+        setBrilliantUpdatedAt(Date.now());
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        setBrilliantProgress((p) => ({ ...p, stage: "cancelled" }));
+        return;
+      }
+      setBrilliantProgress((p) => ({
+        ...p,
+        stage: "error",
+        errorMessage:
+          err instanceof Error
+            ? err.message
+            : "Unable to complete lifetime brilliant scan.",
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      phase === "results" &&
+      isPremium &&
+      results &&
+      activeTab === "brilliants" &&
+      scannedUserRef.current !== results.profile.username.toLowerCase() &&
+      brilliantUpdatedAt === null
+    ) {
+      void triggerBrilliantScan(results.profile.username);
+    }
+  }, [
+    phase,
+    isPremium,
+    results,
+    activeTab,
+    brilliantUpdatedAt,
+    triggerBrilliantScan,
+  ]);
 
   const startUnwrap = async (usernameOverride?: string) => {
     const target = (usernameOverride ?? username).trim();
@@ -91,7 +182,12 @@ export function ChessWrappedApp() {
     setError(null);
     setLoadingProfile(null);
     setIsDeepTier(false);
+    setIsPremium(false);
     setResults(null);
+    setBrilliantItems([]);
+    setBrilliantProgress(IDLE_BRILLIANT_PROGRESS);
+    setBrilliantUpdatedAt(null);
+    scannedUserRef.current = null;
     setDeepLinkPuzzleId(null);
     setDeepLinkExplorer(null);
     setActiveTab("wrapped");
@@ -117,10 +213,12 @@ export function ChessWrappedApp() {
       }
 
       const deepTier = Boolean(data.isDeepTier);
+      const premiumTier = Boolean(data.isPremium ?? data.isDeepTier);
       const weekGamesCount = data.weekGamesCount ?? 0;
 
       setLoadingProfile(data.profile);
       setIsDeepTier(deepTier);
+      setIsPremium(premiumTier);
       setProgress({
         stage: "scanning",
         completedGames: 0,
@@ -207,6 +305,25 @@ export function ChessWrappedApp() {
 
       if (controller.signal.aborted) return;
 
+      if (premiumTier) {
+        const seeds = extractSeedBrilliants(analyzedGames);
+        const cached = loadCachedBrilliants(data.profile.username);
+        const merged = mergeBrilliantItems(cached?.items ?? [], seeds);
+        setBrilliantItems(merged);
+        if (cached) {
+          setBrilliantUpdatedAt(cached.updatedAt);
+          setBrilliantProgress({
+            ...IDLE_BRILLIANT_PROGRESS,
+            stage: "done",
+            fetchedGames: cached.fetchedGames,
+            totalStandardGames: cached.totalStandardGames,
+            monthsCount: cached.monthsCount,
+            strictBrilliantCount: merged.filter((i) => i.isStrictBrilliant).length,
+            sharpSacCount: merged.filter((i) => !i.isStrictBrilliant).length,
+          });
+        }
+      }
+
       setResults({
         profile: data.profile,
         analyzedGames,
@@ -232,6 +349,11 @@ export function ChessWrappedApp() {
   const handleCancel = () => {
     cleanupWorkers();
     setIsDeepTier(false);
+    setIsPremium(false);
+    setBrilliantItems([]);
+    setBrilliantProgress(IDLE_BRILLIANT_PROGRESS);
+    setBrilliantUpdatedAt(null);
+    scannedUserRef.current = null;
     setPhase("landing");
   };
 
@@ -239,6 +361,11 @@ export function ChessWrappedApp() {
     cleanupWorkers();
     setResults(null);
     setIsDeepTier(false);
+    setIsPremium(false);
+    setBrilliantItems([]);
+    setBrilliantProgress(IDLE_BRILLIANT_PROGRESS);
+    setBrilliantUpdatedAt(null);
+    scannedUserRef.current = null;
     setPhase("landing");
   };
 
@@ -251,6 +378,8 @@ export function ChessWrappedApp() {
         onNewSearch={handleNewSearch}
         puzzleCount={results?.puzzles.length ?? 0}
         username={results?.profile.username}
+        isPremium={isPremium}
+        brilliantCount={brilliantItems.length}
       />
 
       <main className="flex flex-1 flex-col">
@@ -311,7 +440,9 @@ export function ChessWrappedApp() {
                   stats={results.stats}
                   report={results.report}
                   puzzleCount={results.puzzles.length}
+                  brilliantCount={brilliantItems.length}
                   onGoToPuzzles={() => setActiveTab("puzzles")}
+                  onGoToBrilliants={() => setActiveTab("brilliants")}
                   onGoToExplorer={() => setActiveTab("explorer")}
                 />
               )}
@@ -324,6 +455,21 @@ export function ChessWrappedApp() {
                   onInspectGame={(gameId, ply) => {
                     setDeepLinkExplorer({ gameId, ply });
                     setActiveTab("explorer");
+                  }}
+                />
+              )}
+
+              {activeTab === "brilliants" && isPremium && (
+                <BrilliantVault
+                  username={results.profile.username}
+                  items={brilliantItems}
+                  progress={brilliantProgress}
+                  lastUpdatedAt={brilliantUpdatedAt}
+                  onRescan={() =>
+                    void triggerBrilliantScan(results.profile.username)
+                  }
+                  onCancelScan={() => {
+                    brilliantAbortRef.current?.abort();
                   }}
                 />
               )}

@@ -21,6 +21,7 @@ interface SoundContextValue {
   playCastle: () => void;
   playCheck: () => void;
   playCorrect: () => void;
+  playBrilliant: () => void;
   playWrong: () => void;
   playReveal: () => void;
   playSelect: () => void;
@@ -73,6 +74,7 @@ export function SoundProvider({ children }: { children: React.ReactNode }) {
       playCastle: () => chessAudio.playCastle(),
       playCheck: () => chessAudio.playCheck(),
       playCorrect: () => chessAudio.playCorrect(),
+      playBrilliant: () => chessAudio.playBrilliant(),
       playWrong: () => chessAudio.playWrong(),
       playReveal: () => chessAudio.playReveal(),
       playSelect: () => chessAudio.playSelect(),

@@ -34,10 +34,11 @@ export function generateHeuristicReport(params: {
 
   // Strength 2: Favorite opening or brilliant finds
   if (stats.counts.brilliant + stats.counts.great >= 2) {
+    const brilliantTotal = stats.counts.brilliant + stats.counts.great;
     strengths.push({
       title: "High-Impact Tactical Radar",
-      detail: `You found ${stats.counts.brilliant + stats.counts.great} critical brilliant or great moves under pressure, turning tense positions in your favor.`,
-      metric: `${stats.counts.brilliant + stats.counts.great} spark moves`,
+      detail: `You found ${brilliantTotal} critical brilliant or great moves under pressure, turning tense positions in your favor.`,
+      metric: `${brilliantTotal} ${brilliantTotal === 1 ? "brilliant" : "brilliants"}`,
     });
   } else {
     strengths.push({
@@ -312,6 +313,9 @@ export function generateHeuristicMoveExplanation(params: {
   evalAfterPlayed: EvalResult;
   evalAfterAttempt?: EvalResult;
   opponentName?: string;
+  isBrilliant?: boolean;
+  sacrificeLabel?: string;
+  refutationSan?: string;
 }): MoveExplanation {
   const {
     fen,
@@ -324,6 +328,9 @@ export function generateHeuristicMoveExplanation(params: {
     evalAfterPlayed,
     evalAfterAttempt,
     opponentName,
+    isBrilliant = false,
+    sacrificeLabel,
+    refutationSan,
   } = params;
 
   const bestSan = uciToSan(fen, bestMoveUci) || bestMoveUci;
@@ -374,12 +381,19 @@ export function generateHeuristicMoveExplanation(params: {
     );
   }
 
-  const headline =
-    kind === "brilliance"
-      ? `${bestSan} hits the critical tactical mark`
-      : `${bestSan} was the clean saving resource`;
+  const headline = isBrilliant
+    ? `${bestSan}!! — ${sacrificeLabel ?? "Brilliant Sacrifice"}`
+    : kind === "brilliance"
+    ? `${bestSan} hits the critical tactical mark`
+    : `${bestSan} was the clean saving resource`;
 
-  const whyBestWorks = `${reasons.join(" ")} Top engine continuation: ${pvSan || bestSan}.`;
+  const whyBestWorks = isBrilliant
+    ? `${reasons.join(" ")} Leaving material en prise works because ${
+        refutationSan
+          ? `capturing runs straight into ${refutationSan}`
+          : `tactical follow-ups (${pvSan || bestSan}) keep full control`
+      }. Top engine line: ${pvSan || bestSan}.`
+    : `${reasons.join(" ")} Top engine continuation: ${pvSan || bestSan}.`;
 
   let comparison = "";
   if (attemptSan && attemptedMoveUci !== bestMoveUci) {
@@ -389,13 +403,17 @@ export function generateHeuristicMoveExplanation(params: {
     comparison = `Your try ${attemptSan} leaves the evaluation at ${attemptEvalText}, whereas ${bestSan} keeps the full edge. `;
   }
 
-  if (kind === "brilliance") {
+  if (isBrilliant) {
+    comparison += `In the live game${opponentName ? ` vs ${opponentName}` : ""}, you actually spotted ${playedSan}!! under pressure—finding a forcing sacrifice that holds up at deep Stockfish check.`;
+  } else if (kind === "brilliance") {
     comparison += `In the actual game${opponentName ? ` vs ${opponentName}` : ""}, you trusted ${playedSan} and nailed the engine's top choice.`;
   } else {
     comparison += `In the game${opponentName ? ` vs ${opponentName}` : ""}, ${playedSan} swung the position to ${formatEval(evalAfterPlayed.cp, evalAfterPlayed.mateIn)}, giving away key counterplay.`;
   }
 
-  const keyTakeaway = motifs?.isCheck
+  const keyTakeaway = isBrilliant
+    ? "True !! sacrifices thrive on concrete forcing checks, pins, and tempo—calculate what happens if the opponent accepts before discarding a piece."
+    : motifs?.isCheck
     ? "Checks and forcing captures come first when evaluating sharp positions."
     : motifs?.forkedPieces.length
     ? "Look for double attacks on undefended or loosely protected pieces."

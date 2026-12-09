@@ -1,6 +1,10 @@
 import { Chess } from "chess.js";
 import { parseTimeControlBaseSeconds } from "@/lib/openings";
 import { checkTerminalPosition, StockfishPool } from "@/lib/stockfish-pool";
+import {
+  buildActionableTips,
+  buildOpeningRecommendations,
+} from "@/lib/opening-recommender";
 import { getMaterialBalance, uciToSan } from "@/lib/tactics";
 import type {
   AnalysisDepth,
@@ -413,7 +417,7 @@ function chooseBaselinePersona(stats: {
     return {
       title: "The Comeback Phantom",
       tagline:
-        "Refuses to fold in worse positions, waiting patiently for one tactical spark.",
+        "Refuses to fold in worse positions, waiting patiently for one tactical breakthrough.",
       accent: "indigo-fuchsia",
     };
   }
@@ -455,7 +459,7 @@ function chooseBaselinePersona(stats: {
   }
   if (stats.brilliancies >= 4 && stats.avgAcc >= 76) {
     return {
-      title: "The Spark Hunter",
+      title: "The Brilliant Hunter",
       tagline:
         "Constantly seeks forcing sacrifices and high-impact tactical breakthroughs.",
       accent: "emerald-teal",
@@ -1216,10 +1220,235 @@ function computeDeepInsights(
       ? Math.round((survivedSpots / facedLosingSpot) * 100)
       : null;
 
+function extractExtraDeepMetrics(sorted: AnalyzedGame[]) {
+  const ratingTrajectory = sorted.map((g, idx) => ({
+    index: idx + 1,
+    endTime: g.endTime,
+    rating: g.userRating,
+    timeClass: g.timeClass,
+    result: g.result,
+  }));
+
+  const moveQualityCounts = {
+    brilliant: 0,
+    great: 0,
+    best: 0,
+    good: 0,
+    inaccuracy: 0,
+    mistake: 0,
+    missedWin: 0,
+    blunder: 0,
+  };
+
+  const phaseAgg = {
+    opening: { moves: 0, cplSum: 0, accSum: 0, blunders: 0 },
+    middlegame: { moves: 0, cplSum: 0, accSum: 0, blunders: 0 },
+    endgame: { moves: 0, cplSum: 0, accSum: 0, blunders: 0 },
+  };
+
+  type PieceCode = "Q" | "R" | "B" | "N" | "P" | "K";
+  const pieceLabels: Record<PieceCode, string> = {
+    Q: "Queen",
+    R: "Rook",
+    B: "Bishop",
+    N: "Knight",
+    P: "Pawn",
+    K: "King",
+  };
+  const pieceMap = new Map<
+    PieceCode,
+    {
+      moves: number;
+      accSum: number;
+      cplSum: number;
+      blunders: number;
+      greatOrBrilliant: number;
+    }
+  >();
+
+  const castleMap = new Map<
+    string,
+    { games: number; win: number; draw: number; accSum: number }
+  >();
+
+  const userFirstBlunders: number[] = [];
+  const oppFirstBlunders: number[] = [];
+
+  for (const g of sorted) {
+    moveQualityCounts.brilliant += g.counts.brilliant;
+    moveQualityCounts.great += g.counts.great;
+    moveQualityCounts.best += g.counts.best;
+    moveQualityCounts.good += g.counts.good;
+    moveQualityCounts.inaccuracy += g.counts.inaccuracy;
+    moveQualityCounts.mistake += g.counts.mistake;
+    moveQualityCounts.missedWin += g.counts.missed_win;
+    moveQualityCounts.blunder += g.counts.blunder;
+
+    let castleLabel = "Uncastled";
+    for (const p of g.plies) {
+      if (!p.isUserMove) continue;
+      if (p.san.startsWith("O-O-O")) {
+        castleLabel = "Queenside (O-O-O)";
+        break;
+      }
+      if (p.san.startsWith("O-O")) {
+        castleLabel = "Kingside (O-O)";
+        break;
+      }
+    }
+    const prevC = castleMap.get(castleLabel) ?? {
+      games: 0,
+      win: 0,
+      draw: 0,
+      accSum: 0,
+    };
+    prevC.games += 1;
+    if (g.result === "win") prevC.win += 1;
+    else if (g.result === "draw") prevC.draw += 1;
+    prevC.accSum += g.userAccuracy;
+    castleMap.set(castleLabel, prevC);
+
+    let foundUserBlunder = false;
+    let foundOppBlunder = false;
+
+    for (const p of g.plies) {
+      if (p.ply <= 6) continue;
+
+      if (!p.isUserMove) {
+        if (!foundOppBlunder) {
+          const oppWinBefore = 100 - userWinProb(p.evalBefore, g.userColor);
+          const oppWinAfter = 100 - userWinProb(p.evalAfter, g.userColor);
+          if (oppWinBefore - oppWinAfter >= 15) {
+            oppFirstBlunders.push(p.moveNumber);
+            foundOppBlunder = true;
+          }
+        }
+        continue;
+      }
+
+      const moveAcc = moveWinDropToAccuracy(p.winDrop);
+      const isBlunderLike =
+        p.classification === "blunder" || p.classification === "missed_win";
+
+      if (!foundUserBlunder && isBlunderLike) {
+        userFirstBlunders.push(p.moveNumber);
+        foundUserBlunder = true;
+      }
+
+      const phase =
+        p.ply <= 20
+          ? phaseAgg.opening
+          : p.ply <= 58
+          ? phaseAgg.middlegame
+          : phaseAgg.endgame;
+      phase.moves += 1;
+      phase.cplSum += p.cpl;
+      phase.accSum += moveAcc;
+      if (isBlunderLike) phase.blunders += 1;
+
+      const first = p.san.charAt(0);
+      const pieceCode: PieceCode = p.san.startsWith("O-O")
+        ? "K"
+        : first === "Q" ||
+          first === "R" ||
+          first === "B" ||
+          first === "N" ||
+          first === "K"
+        ? first
+        : "P";
+      const prevP = pieceMap.get(pieceCode) ?? {
+        moves: 0,
+        accSum: 0,
+        cplSum: 0,
+        blunders: 0,
+        greatOrBrilliant: 0,
+      };
+      prevP.moves += 1;
+      prevP.accSum += moveAcc;
+      prevP.cplSum += p.cpl;
+      if (isBlunderLike) prevP.blunders += 1;
+      if (p.classification === "brilliant" || p.classification === "great") {
+        prevP.greatOrBrilliant += 1;
+      }
+      pieceMap.set(pieceCode, prevP);
+    }
+  }
+
+  const totalPhaseBlunders =
+    phaseAgg.opening.blunders +
+    phaseAgg.middlegame.blunders +
+    phaseAgg.endgame.blunders;
+
+  const formatPhase = (b: typeof phaseAgg.opening) => ({
+    moves: b.moves,
+    avgCpl: b.moves > 0 ? Math.round(b.cplSum / b.moves) : 0,
+    blunderShare:
+      totalPhaseBlunders > 0
+        ? Math.round((b.blunders / totalPhaseBlunders) * 100)
+        : 0,
+    accuracy:
+      b.moves > 0 ? Math.round((b.accSum / b.moves) * 10) / 10 : 0,
+  });
+
+  const pieceOrder: PieceCode[] = ["Q", "R", "B", "N", "P", "K"];
+  const pieceStats = pieceOrder
+    .map((code) => {
+      const s = pieceMap.get(code);
+      if (!s || s.moves === 0) return null;
+      return {
+        piece: code,
+        label: pieceLabels[code],
+        moves: s.moves,
+        accuracy: Math.round((s.accSum / s.moves) * 10) / 10,
+        avgCpl: Math.round(s.cplSum / s.moves),
+        blunders: s.blunders,
+        greatOrBrilliant: s.greatOrBrilliant,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const castlingOrder = ["Kingside (O-O)", "Queenside (O-O-O)", "Uncastled"];
+  const castlingStats = castlingOrder
+    .map((label) => {
+      const c = castleMap.get(label);
+      if (!c || c.games === 0) return null;
+      return {
+        label,
+        games: c.games,
+        winRate: Math.round(((c.win + c.draw * 0.5) / c.games) * 100),
+        accuracy: Math.round((c.accSum / c.games) * 10) / 10,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const avg = (arr: number[]) =>
+    arr.length > 0
+      ? Math.round(arr.reduce((s, n) => s + n, 0) / arr.length)
+      : null;
+
+  return {
+    ratingTrajectory,
+    moveQualityCounts,
+    phaseBreakdown: {
+      opening: formatPhase(phaseAgg.opening),
+      middlegame: formatPhase(phaseAgg.middlegame),
+      endgame: formatPhase(phaseAgg.endgame),
+    },
+    pieceStats,
+    castlingStats,
+    firstBlunderAvgMove: {
+      user: avg(userFirstBlunders),
+      opponent: avg(oppFirstBlunders),
+    },
+  };
+}
+
   const windowLabel =
     weekGamesCount > 0
       ? `Last 7 Days (${sorted.length} games)`
       : `Extended Sample (${sorted.length} games)`;
+
+  const extraMetrics = extractExtraDeepMetrics(sorted);
 
   return {
     windowLabel,
@@ -1248,6 +1477,7 @@ function computeDeepInsights(
     avgGameLength,
     conversionRate,
     survivalRate,
+    ...extraMetrics,
   };
 }
 
@@ -1551,20 +1781,47 @@ export async function analyzeGamesPipeline(params: {
     buildAnalyzedGame(c.game, c.plies, evalCache)
   );
   const baseStats = computeWrappedStats(analyzedGames, archiveSummary, profile);
-  const stats: WrappedStats = deepTier
-    ? {
-        ...baseStats,
-        isDeepTier: true,
-        deepInsights: computeDeepInsights(
-          analyzedGames,
-          weekGamesCount,
-          pass2Depth,
-          pass2MultiPv
-        ),
-      }
-    : baseStats;
+  let stats: WrappedStats = baseStats;
 
-  const puzzles = extractPuzzles(analyzedGames, deepTier);
+  if (deepTier) {
+    const deepCore = computeDeepInsights(
+      analyzedGames,
+      weekGamesCount,
+      pass2Depth,
+      pass2MultiPv
+    );
+    const openingRecommendations = buildOpeningRecommendations(
+      baseStats,
+      deepCore.whiteOpenings,
+      deepCore.blackOpenings
+    );
+    const actionableTips = buildActionableTips(baseStats, deepCore);
+    stats = {
+      ...baseStats,
+      isDeepTier: true,
+      isPremium: true,
+      deepInsights: {
+        ...deepCore,
+        openingRecommendations,
+        actionableTips,
+      },
+    };
+  }
+
+  const rawPuzzles = extractPuzzles(analyzedGames, deepTier);
+  const brilliantKeys = new Set<string>();
+  for (const g of analyzedGames) {
+    for (const p of g.plies) {
+      if (p.isUserMove && p.classification === "brilliant") {
+        brilliantKeys.add(`${g.id}:${p.ply}`);
+      }
+    }
+  }
+  const puzzles: PuzzleItem[] = rawPuzzles.map((pz) =>
+    pz.kind === "brilliance" && brilliantKeys.has(`${pz.gameId}:${pz.ply}`)
+      ? { ...pz, isBrilliantMove: true }
+      : pz
+  );
 
   return { analyzedGames, stats, puzzles };
 }

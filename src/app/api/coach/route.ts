@@ -351,6 +351,13 @@ Ensure strengths, leaks, and gameplan each contain EXACTLY ${expectedCount} item
     const opponentName = body.opponentName
       ? String(body.opponentName)
       : undefined;
+    const isBrilliant = Boolean(body.isBrilliant);
+    const sacrificeLabel = body.sacrificeLabel
+      ? String(body.sacrificeLabel)
+      : undefined;
+    const refutationSan = body.refutationSan
+      ? String(body.refutationSan)
+      : undefined;
 
     if (!fen || !bestMoveUci || !playedMoveUci || !evalBefore || !evalAfterPlayed) {
       return NextResponse.json(
@@ -372,6 +379,9 @@ Ensure strengths, leaks, and gameplan each contain EXACTLY ${expectedCount} item
       evalAfterPlayed,
       evalAfterAttempt,
       opponentName,
+      isBrilliant,
+      sacrificeLabel,
+      refutationSan,
     });
 
     const bestSan = uciToSan(fen, bestMoveUci);
@@ -383,12 +393,20 @@ Ensure strengths, leaks, and gameplan each contain EXACTLY ${expectedCount} item
     const prompt = `Explain this chess puzzle moment in plain, sharp coaching English. Return strictly valid JSON.
 Context:
 - Side to move: ${userColor}
-- Mode: ${kind === "brilliance" ? "Player found this strong move in their game" : "Player missed this best move in their game"}
+- Mode: ${
+      isBrilliant
+        ? `LIFETIME !! BRILLIANT MOVE (${sacrificeLabel ?? "Tactical Sacrifice"}) played by the user`
+        : kind === "brilliance"
+        ? "Player found this strong move in their game"
+        : "Player missed this best move in their game"
+    }
 - FEN: ${fen}
 - Best Move: ${bestSan} (${bestMoveUci})
 - Move Played in Game: ${playedSan} (${playedMoveUci})
 - User Attempted Move Now: ${attemptSan ?? "none"}
-- Engine Line (SAN): ${pvSan}
+- Engine Line (SAN): ${pvSan}${
+      refutationSan ? `\n- If Sacrifice Accepted (Engine Line): ${refutationSan}` : ""
+    }
 - Eval Before: ${formatEval(evalBefore.cp, evalBefore.mateIn)}
 - Eval After Game Move: ${formatEval(evalAfterPlayed.cp, evalAfterPlayed.mateIn)}
 - Move Motifs: ${JSON.stringify(motifs)}

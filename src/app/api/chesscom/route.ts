@@ -600,6 +600,7 @@ export async function GET(request: NextRequest) {
       archiveSummary,
       games: curatedGames,
       isDeepTier: deepTier,
+      isPremium: deepTier,
       weekGamesCount: weekGames.length,
     };
 

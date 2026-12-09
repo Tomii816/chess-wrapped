@@ -141,7 +141,11 @@ export function AnalysisLoader({
               )}
 
               {isDeepTier && (
-                <div className="mt-2 flex justify-center">
+                <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/45 bg-gradient-to-r from-amber-400/20 to-[#1baca6]/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                    <Sparkles className="h-3 w-3 text-amber-300" />
+                    PREMIUM
+                  </span>
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-3 py-0.5 font-mono text-[11px] font-semibold text-cyan-200">
                     <Sparkles className="h-3 w-3" />
                     Extended 7-Day Deep Scan ({progress.totalGames} games)
@@ -208,10 +212,10 @@ export function AnalysisLoader({
 
             <div className="glass-panel rounded-2xl p-3">
               <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
-                <span>Sharp Finds</span>
+                <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
+                <span>Brilliants</span>
               </div>
-              <p className="mt-1 font-mono text-base font-semibold text-emerald-300">
+              <p className="mt-1 font-mono text-base font-semibold text-cyan-300">
                 {progress.brillianciesFound}
               </p>
             </div>

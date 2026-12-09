@@ -184,6 +184,37 @@ class ChessAudioEngine {
     });
   }
 
+  playBrilliant() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    // Luminous modern glass major-9th arpeggio: G5 -> B5 -> D6 -> A6 with airy shimmer
+    const notes = [
+      { freq: 783.99, delay: 0, peak: 0.058, dur: 0.46 },
+      { freq: 987.77, delay: 0.055, peak: 0.064, dur: 0.52 },
+      { freq: 1174.66, delay: 0.11, peak: 0.072, dur: 0.62 },
+      { freq: 1760.0, delay: 0.165, peak: 0.068, dur: 0.78 },
+      { freq: 2349.32, delay: 0.185, peak: 0.022, dur: 0.58 },
+    ];
+
+    notes.forEach(({ freq, delay, peak, dur }) => {
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.03);
+    });
+  }
+
   playWrong() {
     const ctx = this.getContext();
     if (!ctx || !this.noiseBuffer) return;

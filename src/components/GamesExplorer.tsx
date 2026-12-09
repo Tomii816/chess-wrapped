@@ -15,6 +15,7 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
+import { BrilliantSquareBadge } from "@/components/BrilliantVault";
 import { EvalBar } from "@/components/EvalBar";
 import { useSound } from "@/hooks/useSound";
 import { formatEval, uciToSan } from "@/lib/tactics";
@@ -51,14 +52,15 @@ const CLASS_BADGE: Record<
   brilliant: {
     label: "Brilliant",
     symbol: "!!",
-    pillClass: "bg-emerald-500/20 text-emerald-300 border-emerald-400/40",
-    textClass: "text-emerald-300 font-bold",
+    pillClass:
+      "bg-gradient-to-r from-cyan-500/30 to-teal-500/30 text-cyan-200 border-cyan-300/60 shadow-[0_0_16px_-3px_rgba(34,211,238,0.55)]",
+    textClass: "text-cyan-300 font-bold",
   },
   great: {
     label: "Great",
     symbol: "!",
-    pillClass: "bg-cyan-500/20 text-cyan-300 border-cyan-400/40",
-    textClass: "text-cyan-300 font-semibold",
+    pillClass: "bg-sky-500/20 text-sky-300 border-sky-400/40",
+    textClass: "text-sky-300 font-semibold",
   },
   best: {
     label: "Best",
@@ -189,17 +191,25 @@ function EvalSparkline({
 
         {points.map((pt, i) => {
           if (!pt.ply.isUserMove) return null;
-          if (
-            pt.ply.classification === "brilliant" ||
-            pt.ply.classification === "great"
-          ) {
+          if (pt.ply.classification === "brilliant") {
             return (
               <circle
                 key={`b-${i}`}
                 cx={pt.x}
                 cy={pt.y}
+                r="3.6"
+                fill="#22d3ee"
+              />
+            );
+          }
+          if (pt.ply.classification === "great") {
+            return (
+              <circle
+                key={`g-${i}`}
+                cx={pt.x}
+                cy={pt.y}
                 r="3.2"
-                fill="#34d399"
+                fill="#38bdf8"
               />
             );
           }
@@ -406,22 +416,36 @@ export function GamesExplorer({
     ? currentPly.evalAfter
     : { cp: 20, mateIn: null };
 
+  const isCurrentBrilliant = Boolean(
+    currentPly?.classification === "brilliant"
+  );
+
   // Highlight last moved squares + optional engine best move arrow for current or next ply
   const squareStyles: Record<string, React.CSSProperties> = {};
   if (currentPly) {
-    squareStyles[currentPly.from] = {
-      backgroundColor: "rgba(34, 211, 238, 0.25)",
-    };
-    squareStyles[currentPly.to] = {
-      backgroundColor:
-        currentPly.classification === "blunder" ||
-        currentPly.classification === "missed_win"
-          ? "rgba(244, 63, 94, 0.36)"
-          : currentPly.classification === "brilliant" ||
-            currentPly.classification === "great"
-          ? "rgba(52, 211, 153, 0.38)"
-          : "rgba(34, 211, 238, 0.32)",
-    };
+    squareStyles[currentPly.from] = isCurrentBrilliant
+      ? {
+          background:
+            "linear-gradient(135deg, rgba(34, 211, 238, 0.46), rgba(20, 184, 166, 0.38))",
+        }
+      : {
+          backgroundColor: "rgba(34, 211, 238, 0.25)",
+        };
+    squareStyles[currentPly.to] = isCurrentBrilliant
+      ? {
+          background:
+            "linear-gradient(135deg, rgba(34, 211, 238, 0.58), rgba(20, 184, 166, 0.5))",
+          boxShadow: "inset 0 0 18px rgba(34, 211, 238, 0.72)",
+        }
+      : {
+          backgroundColor:
+            currentPly.classification === "blunder" ||
+            currentPly.classification === "missed_win"
+              ? "rgba(244, 63, 94, 0.36)"
+              : currentPly.classification === "great"
+              ? "rgba(56, 189, 248, 0.34)"
+              : "rgba(34, 211, 238, 0.32)",
+        };
   }
 
   const arrows: Array<{ startSquare: string; endSquare: string; color: string }> = [];
@@ -562,8 +586,11 @@ export function GamesExplorer({
                         {g.userColor === "white" ? "White" : "Black"}
                       </span>
                       {g.counts.brilliant + g.counts.great > 0 && (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-300">
-                          +{g.counts.brilliant + g.counts.great} spark
+                        <span className="rounded border border-cyan-400/25 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-cyan-300">
+                          +{g.counts.brilliant + g.counts.great}{" "}
+                          {g.counts.brilliant + g.counts.great === 1
+                            ? "brilliant"
+                            : "brilliants"}
                         </span>
                       )}
                       {g.counts.blunder + g.counts.missed_win > 0 && (
@@ -583,8 +610,27 @@ export function GamesExplorer({
         <div className="space-y-4 lg:col-span-8">
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
             {/* Board Stage */}
-            <div className="glass-card rounded-3xl p-4 xl:col-span-7">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div
+              className={`glass-card relative overflow-hidden rounded-3xl p-4 transition-all duration-300 xl:col-span-7 ${
+                isCurrentBrilliant
+                  ? "border border-cyan-400/60 bg-gradient-to-br from-cyan-500/[0.16] via-teal-500/[0.12] to-transparent shadow-[0_0_64px_-12px_rgba(34,211,238,0.6),0_0_30px_-8px_rgba(20,184,166,0.45)]"
+                  : ""
+              }`}
+            >
+              {isCurrentBrilliant && (
+                <>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-16 -top-16 h-60 w-60 rounded-full bg-gradient-to-br from-cyan-400/35 via-teal-400/25 to-transparent blur-3xl"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -bottom-16 -left-16 h-52 w-52 rounded-full bg-gradient-to-tr from-teal-500/28 via-cyan-400/20 to-transparent blur-3xl"
+                  />
+                </>
+              )}
+              <div className="relative z-10">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <span className="font-display font-bold text-white">
                     vs {activeGame.opponent.username} (
@@ -638,10 +684,16 @@ export function GamesExplorer({
                   mateIn={currentEval.mateIn}
                   orientation={orientation}
                 />
-                <div className="flex-1 overflow-hidden rounded-2xl border border-white/15">
+                <div
+                  className={`relative flex-1 overflow-hidden rounded-2xl border transition-all duration-300 ${
+                    isCurrentBrilliant
+                      ? "border-cyan-300/70 shadow-[0_0_28px_-6px_rgba(34,211,238,0.55)]"
+                      : "border-white/15"
+                  }`}
+                >
                   <Chessboard
                     options={{
-                      id: `explorer-board-${activeGame.id}`,
+                      id: `explorer-board-${activeGame.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
                       position: currentFen,
                       boardOrientation: orientation,
                       allowDragging: false,
@@ -656,6 +708,15 @@ export function GamesExplorer({
                       animationDurationInMs: 140,
                     }}
                   />
+                  {currentPly?.isUserMove &&
+                    currentPly.classification === "brilliant" && (
+                      <BrilliantSquareBadge
+                        square={currentPly.to}
+                        orientation={orientation}
+                        isStrict
+                        size="md"
+                      />
+                    )}
                 </div>
               </div>
 
@@ -738,12 +799,19 @@ export function GamesExplorer({
                   }}
                 />
               </div>
+              </div>
             </div>
 
             {/* Active Move Annotation + Algebraic Move Sheet */}
             <div className="flex flex-col gap-3 xl:col-span-5">
               {/* Current Ply Callout */}
-              <div className="glass-panel rounded-3xl p-4">
+              <div
+                className={`rounded-3xl p-4 transition-all duration-300 ${
+                  isCurrentBrilliant
+                    ? "glass-card border border-cyan-400/55 bg-gradient-to-br from-cyan-500/22 via-teal-500/16 to-cyan-950/30 shadow-[0_0_34px_-8px_rgba(34,211,238,0.5)]"
+                    : "glass-panel"
+                }`}
+              >
                 {currentPly ? (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -859,6 +927,8 @@ export function GamesExplorer({
                           );
                         }
                         const isActive = plyIndex === mv.ply;
+                        const isBrilliantMove =
+                          mv.isUserMove && mv.classification === "brilliant";
                         const badge = CLASS_BADGE[mv.classification];
                         return (
                           <button
@@ -870,7 +940,11 @@ export function GamesExplorer({
                               stepToPly(mv.ply, true);
                             }}
                             className={`col-span-5 flex items-center justify-between rounded-lg px-2 py-1 text-left transition ${
-                              isActive
+                              isBrilliantMove
+                                ? isActive
+                                  ? "border border-cyan-300/75 bg-gradient-to-r from-cyan-400/38 via-teal-400/30 to-cyan-500/28 text-white shadow-[0_0_16px_-3px_rgba(34,211,238,0.6)]"
+                                  : "border border-cyan-400/40 bg-gradient-to-r from-cyan-500/24 via-teal-500/18 to-cyan-400/14 text-cyan-100 shadow-[0_0_12px_-4px_rgba(34,211,238,0.42)] hover:from-cyan-500/32 hover:to-teal-500/26"
+                                : isActive
                                 ? "bg-violet-500/30 text-white border border-violet-400/50"
                                 : "hover:bg-white/[0.06] text-slate-200"
                             }`}
@@ -886,7 +960,7 @@ export function GamesExplorer({
                                 <span
                                   className={`h-1.5 w-1.5 rounded-full ${
                                     mv.classification === "brilliant"
-                                      ? "bg-emerald-400"
+                                      ? "bg-cyan-300 shadow-[0_0_8px_#22d3ee]"
                                       : "bg-rose-400"
                                   }`}
                                 />

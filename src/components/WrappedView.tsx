@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Compass,
   Copy,
+  Crown,
   Download,
   RefreshCw,
   Sparkles,
@@ -32,7 +33,9 @@ interface WrappedViewProps {
   stats: WrappedStats;
   report: CoachingReport;
   puzzleCount: number;
+  brilliantCount?: number;
   onGoToPuzzles: () => void;
+  onGoToBrilliants?: () => void;
   onGoToExplorer: () => void;
 }
 
@@ -41,7 +44,9 @@ export function WrappedView({
   stats,
   report,
   puzzleCount,
+  brilliantCount = 0,
   onGoToPuzzles,
+  onGoToBrilliants,
   onGoToExplorer,
 }: WrappedViewProps) {
   const { playReveal, playSelect } = useSound();
@@ -338,6 +343,44 @@ export function WrappedView({
           </div>
         </motion.div>
       </div>
+
+      {stats.isPremium && onGoToBrilliants && (
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.12 }}
+          className="glass-card relative mt-6 overflow-hidden rounded-3xl border border-cyan-400/45 bg-gradient-to-r from-cyan-500/[0.12] via-teal-500/[0.09] to-transparent p-5 sm:p-6 shadow-[0_20px_60px_-20px_rgba(34,211,238,0.45)]"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-gradient-to-r from-amber-400/20 to-cyan-400/20 px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                <Crown className="h-3 w-3 text-amber-300" />
+                PREMIUM EXCLUSIVE · Lifetime !! Vault
+              </span>
+              <h3 className="mt-2 font-display text-lg font-bold text-white sm:text-xl">
+                Scan Every Lifetime Game for{" "}
+                <span className="text-cyan-300">!! Brilliant Moves</span>
+              </h3>
+              <p className="mt-1 text-xs text-slate-300 sm:text-sm">
+                Discover every true sacrifice across your full Chess.com history and
+                relive them interactively on the tactical board
+                {brilliantCount > 0 ? ` (${brilliantCount} verified ready)` : ""}.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                playSelect();
+                onGoToBrilliants();
+              }}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-teal-400 px-5 py-3 text-xs font-bold text-slate-950 shadow-[0_0_24px_-4px_rgba(34,211,238,0.65)] transition hover:brightness-110"
+            >
+              <Sparkles className="h-4 w-4" />
+              Open Lifetime !! Vault
+            </button>
+          </div>
+        </motion.div>
+      )}
 
       {/* Exclusive Extended Deep Analytics Panel (rendered only when deepInsights exist) */}
       {stats.deepInsights && (
