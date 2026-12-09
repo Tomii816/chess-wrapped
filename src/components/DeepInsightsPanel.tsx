@@ -782,7 +782,7 @@ export function DeepInsightsPanel({ stats, report }: DeepInsightsPanelProps) {
                     </p>
                     <p className="text-[10px]">
                       <span className="text-cyan-300">
-                        {row.greatOrBrilliant} !!
+                        {row.greatOrBrilliant} !/!!
                       </span>{" "}
                       · <span className="text-rose-300">{row.blunders} ??</span>
                     </p>

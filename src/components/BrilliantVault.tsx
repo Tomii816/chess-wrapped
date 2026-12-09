@@ -1178,9 +1178,10 @@ export function BrilliantVault({
 
       {strictCount === 0 && items.length > 0 && !isScanning && (
         <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.07] px-4 py-2.5 text-xs text-amber-100">
-          Zero sacrifices in this archive met strict uniqueness thresholds (≥ +0.55
-          over the #2 move at Depth 15). Showing your sound sharp sacrifices (!); click
-          any card to relive the tactic!
+          Zero sacrifices in this archive met strict uniqueness thresholds (a genuine
+          legal piece sacrifice with ≥ 12% win-chance (+1.40 eval) lead over the #2
+          move from a non-crushing position). Showing your sound sharp sacrifices
+          (!); click any card to relive the tactic!
         </div>
       )}
 

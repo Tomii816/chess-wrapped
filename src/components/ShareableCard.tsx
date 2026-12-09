@@ -252,11 +252,20 @@ export function ShareableCard({
                   </p>
                   <p className="font-mono text-[11px] text-slate-400">
                     <span className="text-cyan-300">
-                      {stats.counts.brilliant + stats.counts.great}{" "}
-                      {stats.counts.brilliant + stats.counts.great === 1
+                      {stats.counts.brilliant}{" "}
+                      {stats.counts.brilliant === 1
                         ? "brilliant"
                         : "brilliants"}
-                    </span>{" "}
+                    </span>
+                    {stats.counts.great > 0 && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <span className="text-sky-300">
+                          {stats.counts.great} great
+                        </span>
+                      </>
+                    )}{" "}
                     · {stats.avgCpl} avg CPL
                   </p>
                 </div>
@@ -529,10 +538,8 @@ export const ExportWrappedPoster = forwardRef<
               Clutch {stats.clutchRating}/99
             </p>
             <p className="font-mono text-xs text-cyan-300">
-              {stats.counts.brilliant + stats.counts.great}{" "}
-              {stats.counts.brilliant + stats.counts.great === 1
-                ? "Brilliant"
-                : "Brilliants"}
+              {stats.counts.brilliant}{" "}
+              {stats.counts.brilliant === 1 ? "Brilliant" : "Brilliants"}
             </p>
           </div>
         </div>

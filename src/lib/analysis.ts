@@ -1,5 +1,9 @@
-import { Chess } from "chess.js";
+import { Chess, type PieceSymbol, type Square } from "chess.js";
 import { parseTimeControlBaseSeconds } from "@/lib/openings";
+import {
+  detectPieceSacrifice,
+  evaluateBrilliantCriteria,
+} from "@/lib/sacrifice";
 import { checkTerminalPosition, StockfishPool } from "@/lib/stockfish-pool";
 import {
   buildActionableTips,
@@ -178,40 +182,73 @@ function classifyUserMove(
     );
   }
 
-  // Check if user played a sacrifice / tactical brilliancy
-  if (isTopMove || cpl <= 12) {
-    const matBefore = getMaterialBalance(ply.fenBefore, ply.color);
-    const matAfter = getMaterialBalance(ply.fenAfter, ply.color);
-    const sacrificedMaterial = matBefore - matAfter >= 1;
+  // Check if user played a verified sacrifice / tactical brilliancy
+  if (
+    (isTopMove || cpl <= 15) &&
+    evalBefore.lines.length >= 2 &&
+    beforeWin >= 40
+  ) {
+    try {
+      const beforeChess = new Chess(ply.fenBefore);
+      const afterChess = new Chess(ply.fenAfter);
+      const fromSq = ply.uci.slice(0, 2) as Square;
+      const toSq = ply.uci.slice(2, 4) as Square;
+      const pieceBefore = beforeChess.get(fromSq);
+      const capturedBefore = beforeChess.get(toSq);
+      const promo =
+        ply.uci.length > 4
+          ? (ply.uci[4] as PieceSymbol)
+          : undefined;
 
-    if (
-      secondBestWinGap >= 11 &&
-      beforeWin >= 20 &&
-      beforeWin <= 82 &&
-      (sacrificedMaterial || secondBestWinGap >= 18)
-    ) {
-      return {
-        classification: "brilliant",
-        cpl,
-        winDrop,
-        beforeWin,
-        afterWin,
-      };
+      if (pieceBefore) {
+        const sac = detectPieceSacrifice(
+          beforeChess,
+          afterChess,
+          {
+            from: fromSq,
+            to: toSq,
+            piece: pieceBefore.type,
+            captured: capturedBefore?.type,
+            promotion: promo,
+          },
+          ply.color
+        );
+        if (sac) {
+          const verdict = evaluateBrilliantCriteria({
+            playedUci: ply.uci,
+            evalBefore,
+            evalAfter,
+            userColor,
+          });
+          if (verdict.isStrictBrilliant) {
+            return {
+              classification: "brilliant",
+              cpl,
+              winDrop,
+              beforeWin,
+              afterWin,
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly on malformed position
     }
+  }
 
-    if (
-      beforeWin >= 18 &&
-      beforeWin <= 84 &&
-      (secondBestWinGap >= 10 || secondBestCpGap >= 120)
-    ) {
-      return {
-        classification: "great",
-        cpl,
-        winDrop,
-        beforeWin,
-        afterWin,
-      };
-    }
+  if (
+    (isTopMove || cpl <= 12) &&
+    beforeWin >= 18 &&
+    beforeWin <= 84 &&
+    (secondBestWinGap >= 10 || secondBestCpGap >= 120)
+  ) {
+    return {
+      classification: "great",
+      cpl,
+      winDrop,
+      beforeWin,
+      afterWin,
+    };
   }
 
   // Missed forced mate or decisive win
@@ -1622,8 +1659,7 @@ export async function analyzeGamesPipeline(params: {
 
     // O(1) per-game incremental ticker update
     const singleAnalyzed = buildAnalyzedGame(entry.game, entry.plies, evalCache);
-    lastBrilliancies +=
-      singleAnalyzed.counts.brilliant + singleAnalyzed.counts.great;
+    lastBrilliancies += singleAnalyzed.counts.brilliant;
     lastBlunders +=
       singleAnalyzed.counts.blunder + singleAnalyzed.counts.missed_win;
 
@@ -1682,9 +1718,41 @@ export async function analyzeGamesPipeline(params: {
         });
       } else if (isSharpMatch) {
         seenRefine.add(p.fenBefore);
+        let priority = 95 + (50 - Math.abs(50 - p.winProbBefore)) * 0.2;
+        if (p.winProbBefore >= 40) {
+          try {
+            const bCh = new Chess(p.fenBefore);
+            const aCh = new Chess(p.fenAfter);
+            const fSq = p.uci.slice(0, 2) as Square;
+            const tSq = p.uci.slice(2, 4) as Square;
+            const pc = bCh.get(fSq);
+            const cap = bCh.get(tSq);
+            const promo =
+              p.uci.length > 4 ? (p.uci[4] as PieceSymbol) : undefined;
+            if (
+              pc &&
+              detectPieceSacrifice(
+                bCh,
+                aCh,
+                {
+                  from: fSq,
+                  to: tSq,
+                  piece: pc.type,
+                  captured: cap?.type,
+                  promotion: promo,
+                },
+                p.color
+              )
+            ) {
+              priority = 145;
+            }
+          } catch {
+            // Keep default sharp priority
+          }
+        }
         sharpRefine.push({
           fen: p.fenBefore,
-          priority: 95 + (50 - Math.abs(50 - p.winProbBefore)) * 0.2,
+          priority,
         });
       }
     }
@@ -1735,7 +1803,7 @@ export async function analyzeGamesPipeline(params: {
 
   let refinedDone = 0;
   const initialBrilliancies = initialAnalyzed.reduce(
-    (s, g) => s + g.counts.brilliant + g.counts.great,
+    (s, g) => s + g.counts.brilliant,
     0
   );
   const initialBlunders = initialAnalyzed.reduce(

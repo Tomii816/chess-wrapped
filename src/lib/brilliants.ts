@@ -1,5 +1,13 @@
 import { Chess, type PieceSymbol, type Square } from "chess.js";
-import { StockfishPool } from "@/lib/stockfish-pool";
+import {
+  dedupeEngineLines,
+  detectPieceSacrifice,
+  evalToUserCp,
+  evalToUserWinProb,
+  evaluateBrilliantCriteria,
+  type DetectedSacrifice,
+} from "@/lib/sacrifice";
+import { checkTerminalPosition, StockfishPool } from "@/lib/stockfish-pool";
 import type {
   AnalyzedGame,
   BrilliantMoveItem,
@@ -10,10 +18,11 @@ import type {
   SacrificeCategory,
 } from "@/types/chess";
 
-const STORAGE_PREFIX = "chess-wrapped-brilliants-v1:";
-const CACHE_VERSION = 1;
-const MAX_STAGE1_CANDIDATES = 260;
-const MAX_STAGE2_SURVIVORS = 80;
+const STORAGE_PREFIX = "chess-wrapped-brilliants-v2:";
+const LEGACY_STORAGE_PREFIX = "chess-wrapped-brilliants-v1:";
+const CACHE_VERSION = 2;
+const MAX_STAGE1_CANDIDATES = 900;
+const MAX_STAGE2_SURVIVORS = 110;
 
 const PIECE_VALUES: Record<PieceSymbol, number> = {
   p: 1,
@@ -22,13 +31,6 @@ const PIECE_VALUES: Record<PieceSymbol, number> = {
   r: 5,
   q: 9,
   k: 0,
-};
-
-const PIECE_LABELS: Record<"Q" | "R" | "B" | "N", string> = {
-  Q: "Queen",
-  R: "Rook",
-  B: "Bishop",
-  N: "Knight",
 };
 
 export interface BrilliantCacheSnapshot {
@@ -44,10 +46,15 @@ export function loadCachedBrilliants(
   username: string | null | undefined
 ): BrilliantCacheSnapshot | null {
   if (!username || typeof window === "undefined") return null;
+  const cleanUser = username.trim().toLowerCase();
   try {
-    const raw = window.localStorage.getItem(
-      `${STORAGE_PREFIX}${username.trim().toLowerCase()}`
-    );
+    window.localStorage.removeItem(`${LEGACY_STORAGE_PREFIX}${cleanUser}`);
+  } catch {
+    // Ignore cleanup errors
+  }
+
+  try {
+    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${cleanUser}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<BrilliantCacheSnapshot>;
     if (
@@ -85,202 +92,6 @@ export function saveCachedBrilliants(
   }
 }
 
-function clamp(val: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, val));
-}
-
-function evalToUserCp(ev: EvalResult, userColor: "white" | "black"): number {
-  const sign = userColor === "white" ? 1 : -1;
-  if (ev.mateIn !== null) {
-    const mateSign = ev.mateIn === 0 ? (ev.cp >= 0 ? 1 : -1) : ev.mateIn > 0 ? 1 : -1;
-    const mag = 9600 - Math.min(90, Math.abs(ev.mateIn) * 10);
-    return mateSign * sign * mag;
-  }
-  return ev.cp * sign;
-}
-
-function evalToUserWinProb(ev: EvalResult, userColor: "white" | "black"): number {
-  const sign = userColor === "white" ? 1 : -1;
-  if (ev.mateIn !== null) {
-    if (ev.mateIn === 0) return ev.cp * sign >= 0 ? 100 : 0;
-    return ev.mateIn * sign > 0 ? 100 : 0;
-  }
-  const whiteCp = clamp(ev.cp, -2500, 2500);
-  const whiteProb = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * whiteCp)) - 1);
-  return userColor === "white" ? whiteProb : 100 - whiteProb;
-}
-
-function computeMaterialDiff(chess: Chess, userSide: "w" | "b"): number {
-  let score = 0;
-  for (const row of chess.board()) {
-    for (const sq of row) {
-      if (!sq) continue;
-      const val = PIECE_VALUES[sq.type];
-      score += sq.color === userSide ? val : -val;
-    }
-  }
-  return score;
-}
-
-function minAttackerValue(chess: Chess, square: Square, byColor: "w" | "b"): number | null {
-  const attackers = chess.attackers(square, byColor);
-  if (attackers.length === 0) return null;
-  let minVal = 99;
-  for (const sq of attackers) {
-    const piece = chess.get(sq);
-    if (!piece) continue;
-    const v = piece.type === "k" ? 10 : PIECE_VALUES[piece.type];
-    if (v < minVal) minVal = v;
-  }
-  return minVal === 99 ? null : minVal;
-}
-
-interface SacrificeGeometry {
-  sacrificedPiece: "Q" | "R" | "B" | "N";
-  sacSquare: Square;
-  category: SacrificeCategory;
-  categoryLabel: string;
-  materialDiffAfter: number;
-  priorityBoost: number;
-}
-
-function classifySacrificeGeometry(params: {
-  beforeChess: Chess;
-  afterChess: Chess;
-  movePiece: PieceSymbol;
-  capturedPiece?: PieceSymbol;
-  to: Square;
-  isCheck: boolean;
-  isCheckmate: boolean;
-  userSide: "w" | "b";
-}): SacrificeGeometry | null {
-  const {
-    beforeChess,
-    afterChess,
-    movePiece,
-    capturedPiece,
-    to,
-    isCheck,
-    isCheckmate,
-    userSide,
-  } = params;
-
-  const oppSide: "w" | "b" = userSide === "w" ? "b" : "w";
-  const materialDiffAfter = computeMaterialDiff(afterChess, userSide);
-  const capturedVal = capturedPiece ? PIECE_VALUES[capturedPiece] : 0;
-
-  // Immediate checkmate on an attacked square doesn't let opponent capture, skip non-sac mates unless leaving material en prise isn't tested
-  if (isCheckmate && PIECE_VALUES[movePiece] >= 3) {
-    // Still recognize Queen/Rook/Minor mate on protected square only if sacrifice preceded or landing square was attacked;
-    // actually if mate is already delivered, opponent cannot capture anyway.
-  }
-
-  // Case 1: Moved Queen/Rook/Bishop/Knight directly onto a square where opponent can win material
-  if (
-    movePiece === "q" ||
-    movePiece === "r" ||
-    movePiece === "b" ||
-    movePiece === "n"
-  ) {
-    const movedVal = PIECE_VALUES[movePiece];
-    const minOppAttacker = minAttackerValue(afterChess, to, oppSide);
-    const hasDefenders = afterChess.isAttacked(to, userSide);
-
-    const unguardedSac =
-      minOppAttacker !== null && !hasDefenders && movedVal > capturedVal;
-    const cheaperAttackerSac =
-      minOppAttacker !== null &&
-      movedVal - capturedVal >= 2 &&
-      minOppAttacker < movedVal;
-
-    if (unguardedSac || cheaperAttackerSac) {
-      const sym = movePiece.toUpperCase() as "Q" | "R" | "B" | "N";
-      let category: SacrificeCategory = "piece_sac";
-      let categoryLabel = `${PIECE_LABELS[sym]} Sacrifice`;
-      let priorityBoost = 18;
-
-      if (sym === "Q") {
-        category = "queen_sac";
-        categoryLabel = "Queen Sacrifice";
-        priorityBoost = 55;
-      } else if (sym === "R" && capturedVal <= 3 && capturedVal > 0) {
-        category = "exchange_sac";
-        categoryLabel = "Exchange Sacrifice";
-        priorityBoost = 34;
-      } else if (sym === "R") {
-        category = "exchange_sac";
-        categoryLabel = "Rook Sacrifice";
-        priorityBoost = 38;
-      } else if (capturedVal === 1) {
-        category = "piece_sac";
-        categoryLabel = `${PIECE_LABELS[sym]} Sacrifice`;
-        priorityBoost = 26;
-      }
-
-      if (isCheck) priorityBoost += 14;
-
-      return {
-        sacrificedPiece: sym,
-        sacSquare: to,
-        category,
-        categoryLabel,
-        materialDiffAfter,
-        priorityBoost,
-      };
-    }
-  }
-
-  // Case 2: Tactical deflection/leaving another non-pawn piece (Q/R/B/N) en prise
-  let bestOther: { sym: "Q" | "R" | "B" | "N"; sq: Square; val: number } | null =
-    null;
-  for (const row of afterChess.board()) {
-    for (const pieceOnSq of row) {
-      if (!pieceOnSq || pieceOnSq.color !== userSide) continue;
-      if (pieceOnSq.square === to) continue;
-      if (pieceOnSq.type === "p" || pieceOnSq.type === "k") continue;
-
-      const val = PIECE_VALUES[pieceOnSq.type];
-      const oppAtkAfter = minAttackerValue(afterChess, pieceOnSq.square, oppSide);
-      if (oppAtkAfter === null) continue;
-
-      const userDefAfter = afterChess.isAttacked(pieceOnSq.square, userSide);
-      const isLooseAfter = !userDefAfter || oppAtkAfter < val;
-      if (!isLooseAfter) continue;
-
-      // Require that the opponent wasn't already equally winning this piece OR user answered with an even stronger counter-threat/capture
-      const oppAtkBefore = minAttackerValue(beforeChess, pieceOnSq.square, oppSide);
-      const wasAlreadyHanging =
-        oppAtkBefore !== null &&
-        (!beforeChess.isAttacked(pieceOnSq.square, userSide) || oppAtkBefore < val);
-
-      if (wasAlreadyHanging && !isCheck && capturedVal < val - 2) {
-        continue;
-      }
-
-      const sym = pieceOnSq.type.toUpperCase() as "Q" | "R" | "B" | "N";
-      if (!bestOther || val > bestOther.val) {
-        bestOther = { sym, sq: pieceOnSq.square, val };
-      }
-    }
-  }
-
-  if (bestOther) {
-    return {
-      sacrificedPiece: bestOther.sym,
-      sacSquare: bestOther.sq,
-      category: bestOther.sym === "Q" ? "queen_sac" : "tactical_sac",
-      categoryLabel:
-        bestOther.sym === "Q"
-          ? "Queen En Prise"
-          : `Desperado / ${PIECE_LABELS[bestOther.sym]} Sac`,
-      materialDiffAfter,
-      priorityBoost: bestOther.sym === "Q" ? 36 : 16,
-    };
-  }
-
-  return null;
-}
-
 interface CandidateMove {
   game: LifetimeCompactGame;
   ply: number;
@@ -294,7 +105,7 @@ interface CandidateMove {
   prevMoveUci: string | null;
   fenBefore: string;
   fenAfter: string;
-  geometry: SacrificeGeometry;
+  geometry: DetectedSacrifice;
   priority: number;
 }
 
@@ -309,7 +120,6 @@ function buildItemId(gameId: string, ply: number): string {
 async function computeAcceptedRefutation(params: {
   fenAfter: string;
   sacSquare: string;
-  sacrificedPiece: "Q" | "R" | "B" | "N";
   pool: StockfishPool;
   signal: AbortSignal;
 }): Promise<{ acceptedLineUci: string[]; acceptedSan: string | null }> {
@@ -320,13 +130,14 @@ async function computeAcceptedRefutation(params: {
       return { acceptedLineUci: [], acceptedSan: null };
     }
     const legalMoves = chess.moves({ verbose: true });
-    // Prefer capturing directly on the sacrificed square with lowest-value attacker
     const capturesOnSacSquare = legalMoves
       .filter((m) => m.to === sacSquare && m.isCapture())
       .sort((a, b) => PIECE_VALUES[a.piece] - PIECE_VALUES[b.piece]);
 
     const fallbackCaptures = legalMoves
-      .filter((m) => m.isCapture() && m.captured && PIECE_VALUES[m.captured] >= 3)
+      .filter(
+        (m) => m.isCapture() && m.captured && PIECE_VALUES[m.captured] >= 3
+      )
       .sort(
         (a, b) =>
           PIECE_VALUES[b.captured as PieceSymbol] -
@@ -371,41 +182,46 @@ export function extractSeedBrilliants(
   for (const g of analyzedGames) {
     for (let i = 0; i < g.plies.length; i++) {
       const p = g.plies[i];
-      if (!p.isUserMove || p.ply <= 7) continue;
+      if (!p.isUserMove || p.ply <= 6) continue;
       if (p.classification !== "brilliant") continue;
+      if (p.evalBefore.depth < 14) continue;
+      const cleanLines = dedupeEngineLines(p.evalBefore.lines);
+      if (cleanLines.length < 2) continue;
 
       try {
         const beforeChess = new Chess(p.fenBefore);
         const afterChess = new Chess(p.fenAfter);
         const from = p.uci.slice(0, 2) as Square;
         const to = p.uci.slice(2, 4) as Square;
+        const promo =
+          p.uci.length > 4 ? (p.uci[4] as PieceSymbol) : undefined;
         const pieceBefore = beforeChess.get(from);
         const capturedBefore = beforeChess.get(to);
         if (!pieceBefore) continue;
 
-        const geometry = classifySacrificeGeometry({
+        const geometry = detectPieceSacrifice(
           beforeChess,
           afterChess,
-          movePiece: pieceBefore.type,
-          capturedPiece: capturedBefore?.type,
-          to,
-          isCheck: p.san.includes("+") || p.san.includes("#"),
-          isCheckmate: p.san.includes("#"),
-          userSide: p.color,
-        });
+          {
+            from,
+            to,
+            piece: pieceBefore.type,
+            captured: capturedBefore?.type,
+            promotion: promo,
+          },
+          p.color
+        );
         if (!geometry) continue;
 
-        const prev = i > 0 ? g.plies[i - 1] : null;
-        const bestCp = evalToUserCp(p.evalBefore, g.userColor);
-        const line2 = p.evalBefore.lines[1];
-        const secondCp = line2
-          ? evalToUserCp(
-              { ...p.evalBefore, cp: line2.cp, mateIn: line2.mateIn },
-              g.userColor
-            )
-          : null;
-        const gapCp = secondCp !== null ? Math.max(0, bestCp - secondCp) : 90;
+        const verdict = evaluateBrilliantCriteria({
+          playedUci: p.uci,
+          evalBefore: p.evalBefore,
+          evalAfter: p.evalAfter,
+          userColor: g.userColor,
+        });
+        if (!verdict.isStrictBrilliant) continue;
 
+        const prev = i > 0 ? g.plies[i - 1] : null;
         items.push({
           id: buildItemId(g.id, p.ply),
           gameId: g.id,
@@ -418,7 +234,7 @@ export function extractSeedBrilliants(
           from: p.from,
           to: p.to,
           sacrificedPiece: geometry.sacrificedPiece,
-          sacrificedPieceName: PIECE_LABELS[geometry.sacrificedPiece],
+          sacrificedPieceName: geometry.sacrificedPieceName,
           category: geometry.category,
           categoryLabel: geometry.categoryLabel,
           isStrictBrilliant: true,
@@ -429,12 +245,11 @@ export function extractSeedBrilliants(
           fenAfter: p.fenAfter,
           evalBefore: p.evalBefore,
           evalAfter: p.evalAfter,
-          secondBestCp: secondCp,
-          gapCp,
-          cpl: p.cpl,
+          secondBestCp: verdict.secondBestCp,
+          gapCp: verdict.cpGap,
+          cpl: verdict.cpl,
           materialDiffAfter: geometry.materialDiffAfter,
-          bestContinuationUci:
-            p.evalBefore.lines[0]?.pvUci?.slice(0, 6) || [p.uci],
+          bestContinuationUci: cleanLines[0]?.pvUci?.slice(0, 6) || [p.uci],
           acceptedLineUci: [],
           acceptedSan: null,
           opponent: {
@@ -526,7 +341,7 @@ export async function scanLifetimeBrilliants(params: {
   const totalStandardGames = data.totalStandardGames || games.length;
   const monthsCount = data.monthsCount || 1;
 
-  // Stage 1: Fast chess.js sacrifice pre-filter across all compact games
+  // Stage 1: Exact legal SEE sacrifice pre-filter across all compact games
   const candidates: CandidateMove[] = [];
   for (let gi = 0; gi < games.length; gi++) {
     if (signal.aborted) {
@@ -553,22 +368,22 @@ export async function scanLifetimeBrilliants(params: {
         const fenAfter = chess.fen();
         const uci = move.from + move.to + (move.promotion || "");
 
-        if (turnColor === userSide && ply >= 8) {
-          const geometry = classifySacrificeGeometry({
-            beforeChess: beforeSnap,
-            afterChess: chess,
-            movePiece: move.piece,
-            capturedPiece: move.captured,
-            to: move.to as Square,
-            isCheck: chess.isCheck(),
-            isCheckmate: chess.isCheckmate(),
-            userSide,
-          });
+        if (turnColor === userSide && ply >= 7) {
+          const geometry = detectPieceSacrifice(
+            beforeSnap,
+            chess,
+            {
+              from: move.from,
+              to: move.to,
+              piece: move.piece,
+              captured: move.captured,
+              promotion: move.promotion,
+            },
+            userSide
+          );
 
           if (geometry) {
-            const winBonus = game.userResult === "win" ? 20 : 0;
             const recencyBonus = Math.max(0, 12 - Math.floor(gi / 25));
-            const ratingBonus = Math.min(10, Math.floor(game.opponent.rating / 250));
             candidates.push({
               game,
               ply,
@@ -583,7 +398,7 @@ export async function scanLifetimeBrilliants(params: {
               fenBefore,
               fenAfter,
               geometry,
-              priority: geometry.priorityBoost + winBonus + recencyBonus + ratingBonus,
+              priority: geometry.priorityBoost + recencyBonus,
             });
           }
         }
@@ -617,9 +432,12 @@ export async function scanLifetimeBrilliants(params: {
   const cappedCandidates = candidates.slice(0, MAX_STAGE1_CANDIDATES);
 
   const poolSize =
-    typeof navigator !== "undefined" && (navigator.hardwareConcurrency || 4) >= 6
-      ? 3
-      : 2;
+    typeof navigator !== "undefined"
+      ? Math.min(
+          5,
+          Math.max(2, Math.floor((navigator.hardwareConcurrency || 4) * 0.75))
+        )
+      : 3;
   const pool = new StockfishPool(poolSize);
   const evalCache = new Map<string, EvalResult>();
 
@@ -668,27 +486,25 @@ export async function scanLifetimeBrilliants(params: {
             multiPv: 1,
           });
           const winBefore = evalToUserWinProb(evBefore, c.game.userColor);
-          if (winBefore < 8) return;
+          if (winBefore < 40) return;
 
-          let winAfter = 100;
-          let cpAfter = 9600;
-          const afterBoard = new Chess(c.fenAfter);
-          if (!afterBoard.isCheckmate()) {
-            const evAfter = await evalCached(c.fenAfter, {
+          const terminalAfter = checkTerminalPosition(c.fenAfter);
+          const evAfter =
+            terminalAfter ??
+            (await evalCached(c.fenAfter, {
               depth: 10,
               movetime: 75,
               multiPv: 1,
-            });
-            winAfter = evalToUserWinProb(evAfter, c.game.userColor);
-            cpAfter = evalToUserCp(evAfter, c.game.userColor);
-          }
+            }));
 
+          const winAfter = evalToUserWinProb(evAfter, c.game.userColor);
           const cpBefore = evalToUserCp(evBefore, c.game.userColor);
+          const cpAfter = evalToUserCp(evAfter, c.game.userColor);
           const winDrop = Math.max(0, winBefore - winAfter);
           const cpl = Math.max(0, cpBefore - cpAfter);
           const engineTopMatch = evBefore.bestMoveUci === c.uci;
 
-          if ((winDrop <= 8 && cpl <= 65) || (engineTopMatch && winDrop <= 10)) {
+          if (winAfter >= 40 && (winDrop <= 7 || engineTopMatch)) {
             survivors.push({
               candidate: c,
               winDrop,
@@ -703,7 +519,10 @@ export async function scanLifetimeBrilliants(params: {
           // Ignore single position failure unless aborted
         } finally {
           screenedCount += 1;
-          if (screenedCount % 8 === 0 || screenedCount === cappedCandidates.length) {
+          if (
+            screenedCount % 8 === 0 ||
+            screenedCount === cappedCandidates.length
+          ) {
             onProgress({
               stage: "screening",
               fetchedGames: games.length,
@@ -728,7 +547,9 @@ export async function scanLifetimeBrilliants(params: {
     }
 
     survivors.sort((a, b) => b.score - a.score);
-    const toVerify = survivors.slice(0, MAX_STAGE2_SURVIVORS).map((s) => s.candidate);
+    const toVerify = survivors
+      .slice(0, MAX_STAGE2_SURVIVORS)
+      .map((s) => s.candidate);
 
     // Stage 3: Deep Multi-PV 3 Verification & "If Accepted" Refutation
     const verifiedItems: BrilliantMoveItem[] = [];
@@ -755,83 +576,40 @@ export async function scanLifetimeBrilliants(params: {
         try {
           const evBefore = await evalCached(c.fenBefore, {
             depth: 15,
-            movetime: 480,
+            movetime: 550,
             multiPv: 3,
           });
 
-          const afterBoard = new Chess(c.fenAfter);
-          let evAfter: EvalResult;
-          if (afterBoard.isCheckmate()) {
-            const sign = c.game.userColor === "white" ? 1 : -1;
-            evAfter = {
-              cp: sign * 10000,
-              mateIn: 0,
-              depth: 15,
-              bestMoveUci: null,
-              lines: [],
-            };
-          } else {
-            evAfter = await evalCached(c.fenAfter, {
+          const terminalAfter = checkTerminalPosition(c.fenAfter);
+          const evAfter =
+            terminalAfter ??
+            (await evalCached(c.fenAfter, {
               depth: 14,
-              movetime: 280,
+              movetime: 380,
               multiPv: 1,
-            });
-          }
+            }));
 
-          const winBefore = evalToUserWinProb(evBefore, c.game.userColor);
-          const winAfter = evalToUserWinProb(evAfter, c.game.userColor);
-          const cpBefore = evalToUserCp(evBefore, c.game.userColor);
-          const cpAfter = evalToUserCp(evAfter, c.game.userColor);
+          const verdict = evaluateBrilliantCriteria({
+            playedUci: c.uci,
+            evalBefore: evBefore,
+            evalAfter: evAfter,
+            userColor: c.game.userColor,
+          });
 
-          const winDrop = Math.max(0, Math.round((winBefore - winAfter) * 10) / 10);
-          const cpl = Math.max(0, Math.round(cpBefore - cpAfter));
-
-          // Soundness cutoff: discard blunders masquerading as sacs
-          if (winDrop > 6.5 || cpl > 50 || winBefore < 12) {
+          if (!verdict.isStrictBrilliant && !verdict.isSharpSacrifice) {
             return;
           }
-
-          const bestLine = evBefore.lines[0];
-          const secondLine = evBefore.lines[1];
-          const topCp = bestLine
-            ? evalToUserCp(
-                { ...evBefore, cp: bestLine.cp, mateIn: bestLine.mateIn },
-                c.game.userColor
-              )
-            : cpBefore;
-          const secondBestCp = secondLine
-            ? evalToUserCp(
-                { ...evBefore, cp: secondLine.cp, mateIn: secondLine.mateIn },
-                c.game.userColor
-              )
-            : null;
-          const gapCp =
-            secondBestCp !== null ? Math.max(0, Math.round(topCp - secondBestCp)) : 0;
-
-          const matchedTopOrNearly =
-            evBefore.bestMoveUci === c.uci || (cpl <= 22 && winDrop <= 3.0);
-          const alreadyCruising =
-            winBefore > 94 && !afterBoard.isCheckmate() && evBefore.mateIn === null;
-
-          const isStrictBrilliant =
-            matchedTopOrNearly &&
-            winDrop <= 3.5 &&
-            cpl <= 25 &&
-            winBefore >= 14 &&
-            !alreadyCruising &&
-            evBefore.lines.length >= 2 &&
-            gapCp >= 55;
 
           const refutation = await computeAcceptedRefutation({
             fenAfter: c.fenAfter,
             sacSquare: c.geometry.sacSquare,
-            sacrificedPiece: c.geometry.sacrificedPiece,
             pool,
             signal,
           });
 
+          const cleanLines = dedupeEngineLines(evBefore.lines);
           const matchingLine =
-            evBefore.lines.find((l) => l.pvUci[0] === c.uci) || bestLine;
+            cleanLines.find((l) => l.pvUci[0] === c.uci) || cleanLines[0];
 
           const item: BrilliantMoveItem = {
             id: buildItemId(c.game.id, c.ply),
@@ -845,10 +623,10 @@ export async function scanLifetimeBrilliants(params: {
             from: c.from,
             to: c.to,
             sacrificedPiece: c.geometry.sacrificedPiece,
-            sacrificedPieceName: PIECE_LABELS[c.geometry.sacrificedPiece],
+            sacrificedPieceName: c.geometry.sacrificedPieceName,
             category: c.geometry.category,
             categoryLabel: c.geometry.categoryLabel,
-            isStrictBrilliant,
+            isStrictBrilliant: verdict.isStrictBrilliant,
             fenPrev: c.fenPrev,
             prevMoveSan: c.prevMoveSan,
             prevMoveUci: c.prevMoveUci,
@@ -856,9 +634,9 @@ export async function scanLifetimeBrilliants(params: {
             fenAfter: c.fenAfter,
             evalBefore: evBefore,
             evalAfter: evAfter,
-            secondBestCp,
-            gapCp,
-            cpl,
+            secondBestCp: verdict.secondBestCp,
+            gapCp: verdict.cpGap,
+            cpl: verdict.cpl,
             materialDiffAfter: c.geometry.materialDiffAfter,
             bestContinuationUci:
               matchingLine?.pvUci?.slice(0, 6) || [c.uci],
@@ -874,7 +652,7 @@ export async function scanLifetimeBrilliants(params: {
           };
 
           verifiedItems.push(item);
-          if (isStrictBrilliant) strictBrilliantCount += 1;
+          if (verdict.isStrictBrilliant) strictBrilliantCount += 1;
           else sharpSacCount += 1;
           onFound(item);
         } catch {

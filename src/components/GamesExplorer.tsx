@@ -585,12 +585,17 @@ export function GamesExplorer({
                       <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-slate-300">
                         {g.userColor === "white" ? "White" : "Black"}
                       </span>
-                      {g.counts.brilliant + g.counts.great > 0 && (
+                      {g.counts.brilliant > 0 && (
                         <span className="rounded border border-cyan-400/25 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-cyan-300">
-                          +{g.counts.brilliant + g.counts.great}{" "}
-                          {g.counts.brilliant + g.counts.great === 1
+                          +{g.counts.brilliant}{" "}
+                          {g.counts.brilliant === 1
                             ? "brilliant"
                             : "brilliants"}
+                        </span>
+                      )}
+                      {g.counts.great > 0 && (
+                        <span className="rounded border border-sky-400/25 bg-sky-500/12 px-1.5 py-0.5 font-mono text-sky-300">
+                          +{g.counts.great} great
                         </span>
                       )}
                       {g.counts.blunder + g.counts.missed_win > 0 && (

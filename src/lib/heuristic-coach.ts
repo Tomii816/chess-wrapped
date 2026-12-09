@@ -33,12 +33,22 @@ export function generateHeuristicReport(params: {
   });
 
   // Strength 2: Favorite opening or brilliant finds
-  if (stats.counts.brilliant + stats.counts.great >= 2) {
-    const brilliantTotal = stats.counts.brilliant + stats.counts.great;
+  if (stats.counts.brilliant >= 1) {
+    const brilliantTotal = stats.counts.brilliant;
+    strengths.push({
+      title: "Genuine Tactical Brilliancy",
+      detail: `You found ${brilliantTotal} true sacrifice ${
+        brilliantTotal === 1 ? "brilliancy" : "brilliancies"
+      } under pressure, turning critical positions decisively in your favor.`,
+      metric: `${brilliantTotal} ${
+        brilliantTotal === 1 ? "brilliant" : "brilliants"
+      }`,
+    });
+  } else if (stats.counts.great >= 2) {
     strengths.push({
       title: "High-Impact Tactical Radar",
-      detail: `You found ${brilliantTotal} critical brilliant or great moves under pressure, turning tense positions in your favor.`,
-      metric: `${brilliantTotal} ${brilliantTotal === 1 ? "brilliant" : "brilliants"}`,
+      detail: `You spotted ${stats.counts.great} critical only-moves under pressure, turning tense positions in your favor.`,
+      metric: `${stats.counts.great} great moves`,
     });
   } else {
     strengths.push({

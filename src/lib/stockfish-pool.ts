@@ -227,9 +227,17 @@ class StockfishWorkerSlot {
           finished = true;
           cleanup();
 
-          const sortedLines = Array.from(linesBySlot.values()).sort(
+          const rawSortedLines = Array.from(linesBySlot.values()).sort(
             (a, b) => a.multipv - b.multipv
           );
+          const seenFirstMove = new Set<string>();
+          const sortedLines: EngineLine[] = [];
+          for (const line of rawSortedLines) {
+            const firstMove = line.pvUci[0] || "";
+            if (firstMove && seenFirstMove.has(firstMove)) continue;
+            if (firstMove) seenFirstMove.add(firstMove);
+            sortedLines.push(line);
+          }
           const top = sortedLines[0];
           resolve({
             cp: top?.cp ?? 0,
